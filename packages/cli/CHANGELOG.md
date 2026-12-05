@@ -1,5 +1,27 @@
 # @jpmorganchase/mosaic-cli
 
+## 1.0.0-beta.100
+
+### Patch Changes
+
+- 9b141a0: Serve encoded document URLs in active mode and preserve the backing folder's shared configuration when filenames contain punctuation. Encode reserved characters in sitemap and canonical links so they address the intended documents.
+- 9f32ce4: Resolve new-page eligibility from source mounts and save workflows independently of index pages. Publish creation metadata in active mode and snapshots, preserving the shared-config fallback for older content servers. Show folder eligibility in the New Page dialog.
+- 37c6999: Fail snapshot builds when an initialized source exits before publishing content. Snapshot startup now has a configurable deadline for sources that never publish.
+- e5a2554: Reject saves when the source file has changed since the author opened the editor. Keep the author's draft available after reporting the conflict so they can apply their changes to the latest version.
+- Updated dependencies [9b141a0]
+- Updated dependencies [0cb2236]
+- Updated dependencies [7d97877]
+- Updated dependencies [9f32ce4]
+- Updated dependencies [0415000]
+- Updated dependencies [66d64c6]
+- Updated dependencies [348fdc2]
+- Updated dependencies [37c6999]
+  - @jpmorganchase/mosaic-plugins@1.0.0-beta.100
+  - @jpmorganchase/mosaic-source-git-repo@1.0.0-beta.100
+  - @jpmorganchase/mosaic-core@1.0.0-beta.100
+  - @jpmorganchase/mosaic-schemas@1.0.0-beta.100
+  - @jpmorganchase/mosaic-source-local-folder@1.0.0-beta.100
+
 ## 1.0.0-beta.99
 
 ### Major Changes

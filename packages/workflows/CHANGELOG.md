@@ -1,5 +1,21 @@
 # @jpmorganchase/mosaic-workflows
 
+## 1.0.0-beta.100
+
+### Patch Changes
+
+- 11bf5d0: Format saved pages with the repository's Prettier configuration. The editor writes Markdown in its own style (`*emphasis*`, four-space nested lists, no blank line after the frontmatter), so in a repository formatted with Prettier every save reformatted lines the author never touched, and the pull request could fail the repository's `prettier --check`. When the repository has a Prettier configuration that is data (JSON, YAML, JSON5, TOML or a `prettier` key in `package.json`), `GitHubPullRequestWorkflow` and `BitbucketPullRequestWorkflow` now format the page with it before committing, respecting `.prettierignore`. A configuration that is JavaScript, names a shared configuration or needs plugins isn't used, so the content server never runs code from the repository. Repositories without a configuration are unchanged, and a page that isn't formatted is saved as written with a warning. Saving an existing page also puts back the blank lines the editor drops in lists and after the frontmatter, so loose lists stay loose instead of being rewritten tight.
+- e5a2554: Allow authors to edit frontmatter and rename pages with no body. Preserve explicitly empty frontmatter values when other fields change.
+- e5a2554: Reject saves when the source file has changed since the author opened the editor. Keep the author's draft available after reporting the conflict so they can apply their changes to the latest version.
+- Updated dependencies [0cb2236]
+- Updated dependencies [0415000]
+- Updated dependencies [66d64c6]
+- Updated dependencies [e5a2554]
+  - @jpmorganchase/mosaic-source-git-repo@1.0.0-beta.100
+  - @jpmorganchase/mosaic-types@1.0.0-beta.100
+  - @jpmorganchase/mosaic-schemas@1.0.0-beta.100
+  - @jpmorganchase/mosaic-serialisers@1.0.0-beta.100
+
 ## 1.0.0-beta.99
 
 ### Major Changes

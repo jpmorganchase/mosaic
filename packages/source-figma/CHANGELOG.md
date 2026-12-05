@@ -1,5 +1,15 @@
 # @jpmorganchase/mosaic-source-figma
 
+## 1.0.0-beta.100
+
+### Patch Changes
+
+- Updated dependencies [66d64c6]
+- Updated dependencies [e5a2554]
+  - @jpmorganchase/mosaic-types@1.0.0-beta.100
+  - @jpmorganchase/mosaic-schemas@1.0.0-beta.100
+  - @jpmorganchase/mosaic-source-http@1.0.0-beta.100
+
 ## 1.0.0-beta.99
 
 ### Major Changes

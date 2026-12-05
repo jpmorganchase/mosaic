@@ -1,5 +1,47 @@
 # @jpmorganchase/mosaic-content-editor-plugin
 
+## 1.0.0-beta.100
+
+### Minor Changes
+
+- 97e04e7: Edit a site's pages in one environment. An edit raises a pull request against the branch the environment reads, so editing on test went straight to its branch and skipped dev. The new `AuthoringSiteProvider` (from `@jpmorganchase/mosaic-content-editor-plugin/authoringSite`) sets the site where pages are edited; the header's Edit and New Page controls then open the same page there, and show without signing in here. The reference site sets it from the new `MOSAIC_AUTHORING_URL`, redirects `?edit=1` and `?new=1` requests there, and refuses to preview or save.
+
+### Patch Changes
+
+- 97e04e7: Support a separate authoring site for Edit and New Page actions, with pending configuration hiding editor entry points. The reference site resolves the destination at runtime for server deployments, including prerendered snapshots, and normalizes server redirects consistently with browser links. Static exports use build-time configuration.
+- d5e2e29: Update Salt Icons to 1.19.0 and Salt Theme to 1.48.0. Align direct icon dependencies
+  with Salt Core so Mosaic uses a single Salt Icons version and receives the latest
+  theme tokens and fixes.
+  
+  Refresh the generated icon name types to include `progressActive` and `rotateLeft`.
+- e5a2554: Allow authors to edit frontmatter and rename pages with no body. Preserve explicitly empty frontmatter values when other fields change.
+- 6e13fd7: Keep nested lists when editing a page. The editor used Lexical 0.45, whose Markdown import only nested a list item indented by four spaces, so the two-space sublists Prettier and CommonMark write (three spaces under `1. `) were flattened into top-level items, and saving the page rewrote its structure. Lexical 0.50 nests by the parent item's content column, as CommonMark does, and reads a blank line between list items as a loose list instead of the end of the list.
+- 9f32ce4: Let authors create a page in a folder that doesn't exist yet, and stop the New Page dialog sending them to a 404. A missing page now takes the shared config of the nearest folder above it when its own folder has none, so `?new=1` in a new folder of a writable source opens the editor. The new `createNewPageHandler` (mounted at `/api/content/new-page`) answers whether a folder can take new pages, and the dialog keeps Create disabled, with a message, for a folder outside every writable source. Sites without the route keep the old behaviour.
+- 9f32ce4: Resolve new-page eligibility from source mounts and save workflows independently of index pages. Publish creation metadata in active mode and snapshots, preserving the shared-config fallback for older content servers. Show folder eligibility in the New Page dialog.
+- cdfafb4: Always send a new page's frontmatter when it is created. The save dialog left frontmatter out of the save when it matched the editor's baseline, so an unchanged page keeps its on-disk bytes. For a new page the baseline is the host's template, which already has the title from the New Page dialog, so an author who didn't edit the Frontmatter tab saved without frontmatter, and the Git workflows refused to create the page ("a new page requires authored frontmatter"). New pages now always send it; saves of existing pages are unchanged.
+- 93b3b0f: Remove the Prism code highlighter left over from the move to Shiki
+  
+  - `@jpmorganchase/mosaic-content-editor-plugin` imports its code nodes from
+    `@lexical/code-core` instead of `@lexical/code`. The editor never turned on
+    Lexical's Prism highlighting, but `@lexical/code` bundled it anyway, adding
+    about 22 KB (gzipped) to the editor's JavaScript. Code blocks behave the same.
+  - `@jpmorganchase/mosaic-site-preset-styles` no longer imports
+    `prismjs/themes/prism.css` or depends on `prismjs`. Mosaic highlights code
+    with Shiki, so these global styles only affected `ReactLive`'s code editor.
+    Sites that style their own Prism output should import the Prism theme they
+    want directly.
+- e5a2554: Reject saves when the source file has changed since the author opened the editor. Keep the author's draft available after reporting the conflict so they can apply their changes to the latest version.
+- Updated dependencies [d5e2e29]
+- Updated dependencies [be66626]
+- Updated dependencies [66d64c6]
+- Updated dependencies [e5a2554]
+  - @jpmorganchase/mosaic-icons@1.0.0-beta.100
+  - @jpmorganchase/mosaic-components@1.0.0-beta.100
+  - @jpmorganchase/mosaic-types@1.0.0-beta.100
+  - @jpmorganchase/mosaic-schemas@1.0.0-beta.100
+  - @jpmorganchase/mosaic-serialisers@1.0.0-beta.100
+  - @jpmorganchase/mosaic-theme@1.0.0-beta.100
+
 ## 1.0.0-beta.99
 
 ### Minor Changes

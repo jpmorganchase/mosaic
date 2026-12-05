@@ -1,5 +1,39 @@
 # @jpmorganchase/mosaic-site-middleware
 
+## 1.0.0-beta.100
+
+### Minor Changes
+
+- 66d64c6: Add optional public-path scopes to LlmsTxtPlugin. Preserve the global page index and corpus while generating nested llms.txt and llms-full.txt artifacts, selecting the most-specific index for page discovery, deduplicating aliases and reconciling removed scopes.
+  
+  Expose a lightweight discovery manifest and server loader, serve allowlisted scoped indexes in active and snapshot modes, and add Markdown Link headers with bounded refresh behavior. The reference site renders canonical HTML discovery links and copies/cleans nested artifacts for static exports.
+  
+  Add an optional afterSourceRemove plugin hook so LLM artifacts are also reconciled when a running source stops or exits, including the last source. Existing plugin update hooks are not replayed during removal.
+  
+  Preserve authored public Markdown assets in server builds and serve canonical root-page Markdown at `/.md`, matching its discovery URL; `llms.txt` lists that page first, under its own title rather than an `Undefined` section. Generated public Markdown copies are retained only for static exports.
+  
+  Normalize trailing slashes in canonical page routes during publication and when reading older generated artifacts, without letting one trailing-slash route invalidate unrelated pages. Omit ambiguous routes after normalization.
+  
+  Normalize LlmsTxtPlugin's `siteUrl` by trimming it, lower-casing its scheme and host and removing trailing slashes, and reject values that aren't http(s) URLs without credentials, a query or a fragment. The handler ignores an invalid `siteUrl` in an older manifest, with a warning, instead of making every Markdown page unavailable.
+
+### Patch Changes
+
+- 9b141a0: Serve encoded document URLs in active mode and preserve the backing folder's shared configuration when filenames contain punctuation. Encode reserved characters in sitemap and canonical links so they address the intended documents.
+- 7d97877: Give agents more to work with in each page's Markdown.
+  
+  - `LlmsTxtPlugin` adds `lastModified` to the frontmatter when the page's source knows it, and copies the frontmatter fields named in the new `frontmatterFields` option, such as `version` or `tags`.
+  - With `siteUrl`, links and images in the page body include the site's origin, as the links in `llms.txt` already do.
+  - `createLlmsHandler` adds `rel="canonical"` for the HTML page to each Markdown response's `Link` header.
+- 9f32ce4: Let authors create a page in a folder that doesn't exist yet, and stop the New Page dialog sending them to a 404. A missing page now takes the shared config of the nearest folder above it when its own folder has none, so `?new=1` in a new folder of a writable source opens the editor. The new `createNewPageHandler` (mounted at `/api/content/new-page`) answers whether a folder can take new pages, and the dialog keeps Create disabled, with a message, for a folder outside every writable source. Sites without the route keep the old behaviour.
+- 9f32ce4: Resolve new-page eligibility from source mounts and save workflows independently of index pages. Publish creation metadata in active mode and snapshots, preserving the shared-config fallback for older content servers. Show folder eligibility in the New Page dialog.
+- e5a2554: Reject saves when the source file has changed since the author opened the editor. Keep the author's draft available after reporting the conflict so they can apply their changes to the latest version.
+- Updated dependencies [66d64c6]
+- Updated dependencies [e5a2554]
+  - @jpmorganchase/mosaic-types@1.0.0-beta.100
+  - @jpmorganchase/mosaic-schemas@1.0.0-beta.100
+  - @jpmorganchase/mosaic-serialisers@1.0.0-beta.100
+  - @jpmorganchase/mosaic-store@1.0.0-beta.100
+
 ## 1.0.0-beta.99
 
 ### Major Changes
