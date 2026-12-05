@@ -1,5 +1,23 @@
 # @jpmorganchase/mosaic-source-git-repo
 
+## 1.0.0-beta.100
+
+### Patch Changes
+
+- 0cb2236: Fetch a source's requested branch before creating its worktree in a reused clone,
+  so branches published after the initial clone can start without deleting the cache.
+  The new worktree starts from the latest commit on the branch. If the remote can't be
+  reached and the clone already has the branch, Mosaic starts from that copy.
+  Keep refreshes scoped to each source's branch when multiple sources share a clone.
+  Push editor save branches to the configured Git remote.
+- 0415000: Create content-save branches without an upstream, so concurrent saves no longer
+  fail when Git can't lock the shared repository config.
+- Updated dependencies [66d64c6]
+- Updated dependencies [e5a2554]
+  - @jpmorganchase/mosaic-types@1.0.0-beta.100
+  - @jpmorganchase/mosaic-schemas@1.0.0-beta.100
+  - @jpmorganchase/mosaic-source-local-folder@1.0.0-beta.100
+
 ## 1.0.0-beta.99
 
 ### Major Changes

@@ -1,5 +1,35 @@
 # @jpmorganchase/mosaic-site-components
 
+## 1.0.0-beta.100
+
+### Minor Changes
+
+- 97e04e7: Edit a site's pages in one environment. An edit raises a pull request against the branch the environment reads, so editing on test went straight to its branch and skipped dev. The new `AuthoringSiteProvider` (from `@jpmorganchase/mosaic-content-editor-plugin/authoringSite`) sets the site where pages are edited; the header's Edit and New Page controls then open the same page there, and show without signing in here. The reference site sets it from the new `MOSAIC_AUTHORING_URL`, redirects `?edit=1` and `?new=1` requests there, and refuses to preview or save.
+
+### Patch Changes
+
+- 97e04e7: Support a separate authoring site for Edit and New Page actions, with pending configuration hiding editor entry points. The reference site resolves the destination at runtime for server deployments, including prerendered snapshots, and normalizes server redirects consistently with browser links. Static exports use build-time configuration.
+- Updated dependencies [97e04e7]
+- Updated dependencies [97e04e7]
+- Updated dependencies [d5e2e29]
+- Updated dependencies [9b141a0]
+- Updated dependencies [be66626]
+- Updated dependencies [e5a2554]
+- Updated dependencies [6e13fd7]
+- Updated dependencies [7d97877]
+- Updated dependencies [9f32ce4]
+- Updated dependencies [9f32ce4]
+- Updated dependencies [cdfafb4]
+- Updated dependencies [93b3b0f]
+- Updated dependencies [66d64c6]
+- Updated dependencies [e5a2554]
+  - @jpmorganchase/mosaic-content-editor-plugin@1.0.0-beta.100
+  - @jpmorganchase/mosaic-site-middleware@1.0.0-beta.100
+  - @jpmorganchase/mosaic-components@1.0.0-beta.100
+  - @jpmorganchase/mosaic-types@1.0.0-beta.100
+  - @jpmorganchase/mosaic-store@1.0.0-beta.100
+  - @jpmorganchase/mosaic-theme@1.0.0-beta.100
+
 ## 1.0.0-beta.99
 
 ### Major Changes
