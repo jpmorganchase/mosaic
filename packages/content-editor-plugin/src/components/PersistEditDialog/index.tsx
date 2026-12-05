@@ -137,7 +137,9 @@ export interface PersistDialogProps {
    * editor was seeded with. Diffed against the open-time snapshot
    * to decide whether to send `frontmatter` in the payload — if
    * unchanged we omit it so the workflow keeps using the on-disk
-   * bytes verbatim and the resulting PR diff stays minimal.
+   * bytes verbatim and the resulting PR diff stays minimal. A new
+   * page (`isNewPage`) always sends it: its baseline is the host's
+   * template, not a file on disk.
    */
   originalAuthoredFrontmatter?: string;
   /**
@@ -151,6 +153,8 @@ export interface PersistDialogProps {
   ) => Promise<AsyncIterable<PersistEvent>> | AsyncIterable<PersistEvent>;
   /** Supplying this callback opts the host into forwarding commitMessage on saves. */
   loadSaveDefaults?: (input: WorkflowDefaultsInput) => Promise<WorkflowDefaults>;
+  /** Hash of the authored file that seeded this existing editor draft. */
+  expectedSourceHash?: string;
   /**
    * When `true` this dialog is for *creating* a new page
    * rather than editing an existing one:
@@ -177,6 +181,7 @@ export const PersistDialog = ({
   originalAuthoredFrontmatter,
   persist,
   loadSaveDefaults,
+  expectedSourceHash,
   isNewPage = false
 }: PersistDialogProps) => {
   const [isRaising, startTransition] = useTransition();
@@ -408,31 +413,20 @@ export const PersistDialog = ({
     // diffed are the bytes saved. Fall back to a fresh read if the
     // snapshot effect somehow hasn't populated yet (e.g. parent
     // mounted the dialog already-open on first render).
-    let markdown = pendingMarkdown;
-    if (markdown === undefined && getCurrentMarkdown) {
-      markdown = getCurrentMarkdown();
-    }
-    // Empty-body guard. For an edit, an empty body is a strong
-    // signal the user wiped the page by mistake — bail loudly.
-    // For a create, the body genuinely might be empty (a new
-    // page with frontmatter-only is a legitimate landing-page
-    // pattern), so accept whatever we have, defaulting to '' so
-    // the workflow's mdx serialiser writes an empty body rather
-    // than the literal string "undefined".
-    if (!markdown) {
-      if (isNewPage) {
-        markdown = '';
-      } else {
-        setError('Editor is empty — nothing to save.');
-        return;
-      }
+    const markdown = pendingMarkdown ?? getCurrentMarkdown?.();
+    if (
+      !isNewPage &&
+      (markdown === undefined || (markdown.trim() === '' && originalMarkdown?.trim() !== ''))
+    ) {
+      setError('Editor is empty — nothing to save.');
+      return;
     }
     if (!meta.route) {
       setError('Page route is missing — cannot save.');
       return;
     }
     const route = meta.route as string;
-    const payload = markdown;
+    const payload = markdown ?? '';
 
     // Decide whether to send the authored frontmatter alongside
     // the body. Rules, in priority order:
@@ -446,11 +440,15 @@ export const PersistDialog = ({
     //      change frontmatter, so any difference between the
     //      snapshot's re-serialisation and the on-disk bytes
     //      (key ordering, quoting style) shouldn't leak into
-    //      the PR diff.
+    //      the PR diff. Not for a new page: there are no on-disk
+    //      bytes to keep, its baseline is the host's template (the
+    //      title from the New Page dialog), and the workflows refuse
+    //      to create a page without frontmatter.
     //   3. Otherwise we send it.
     let frontmatterPayload: string | undefined;
     if (pendingFrontmatter !== undefined) {
       if (
+        isNewPage ||
         originalAuthoredFrontmatter === undefined ||
         pendingFrontmatter !== originalAuthoredFrontmatter
       ) {
@@ -481,6 +479,7 @@ export const PersistDialog = ({
           ...(message.valueToSubmit !== undefined ? { commitMessage: message.valueToSubmit } : {}),
           ...(frontmatterPayload !== undefined ? { frontmatter: frontmatterPayload } : {}),
           ...(targetRoutePayload !== undefined ? { targetRoute: targetRoutePayload } : {}),
+          ...(!isNewPage && expectedSourceHash !== undefined ? { expectedSourceHash } : {}),
           ...(isNewPage ? { isNewPage: true } : {})
         });
         let sawError = false;

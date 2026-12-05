@@ -53,6 +53,24 @@ afterEach(() => {
 });
 
 describe('startSave', () => {
+  it('forwards the hash of the file that seeded the draft to the CLI', async () => {
+    const { startSave } = await loadAction();
+    const expectedSourceHash = 'a'.repeat(64);
+    await startSave({ route: '/mosaic/index', markdown: '# Changed', expectedSourceHash });
+    expect(sentRequest().body.expectedSourceHash).toBe(expectedSourceHash);
+  });
+
+  it.each([
+    { expectedSourceHash: 'bad hash' },
+    { expectedSourceHash: 'a'.repeat(64), isNewPage: true }
+  ])('rejects an invalid page hash before contacting the CLI', async input => {
+    const { startSave } = await loadAction();
+    expect(await startSave({ route: '/mosaic/index', markdown: '# Changed', ...input })).toEqual({
+      error: 'Invalid original page hash.'
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('forwards the author message with normalized newlines', async () => {
     const { startSave } = await loadAction();
     await startSave({
@@ -276,5 +294,28 @@ describe('getSaveDefaults', () => {
     expect(await getSaveDefaults({ route: '/mosaic/index' })).toEqual({
       error: 'Could not load the commit message. Try again.'
     });
+  });
+});
+
+describe('on an environment whose pages are edited on another site', () => {
+  beforeEach(() => {
+    vi.stubEnv('MOSAIC_AUTHORING_URL', 'https://dev.example.com/');
+  });
+
+  it('refuses to save, so no pull request targets this environment', async () => {
+    const { startSave } = await loadAction();
+    expect(await startSave({ route: '/mosaic/index', markdown: '# Changed' } as never)).toEqual({
+      error: "This site's pages are edited on https://dev.example.com."
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(authMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses to load save defaults', async () => {
+    const { getSaveDefaults } = await loadAction();
+    expect(await getSaveDefaults({ route: '/mosaic/index' } as never)).toEqual({
+      error: "This site's pages are edited on https://dev.example.com."
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

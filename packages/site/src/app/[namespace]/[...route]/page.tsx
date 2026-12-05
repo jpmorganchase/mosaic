@@ -1,4 +1,7 @@
-import { buildMosaicMetadata } from '@jpmorganchase/mosaic-site-middleware/metadata';
+import {
+  buildMosaicMetadata,
+  canonicalRouteHref
+} from '@jpmorganchase/mosaic-site-middleware/metadata';
 /**
  * App Router document route.
  *
@@ -33,18 +36,21 @@ import { buildMosaicMetadata } from '@jpmorganchase/mosaic-site-middleware/metad
  * consume it.
  */
 import { cache } from 'react';
+import path from 'node:path';
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import { connection } from 'next/server';
 import type { MosaicMode } from '@jpmorganchase/mosaic-types';
 import {
   getMdxRawSource,
+  getNewPageSharedConfig,
   resolveMosaicMode,
   serializeMdxForClient
 } from '@jpmorganchase/mosaic-site-middleware';
 
 import { auth, AUTH_ENABLED, isAuthorizedEditor } from '../../../auth';
 import { withCapabilityBypass } from '../../../lib/capabilities';
+import { AUTHORING_URL, authoringHref } from '../../../lib/authoring';
 import { StoreShell } from '../../providers';
 import { FrameSync } from '../NamespaceFrame';
 import {
@@ -199,6 +205,13 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   // already absorbed inside `resolveContent`.
   if (resolved.kind === 'redirect') redirect(resolved.destination);
 
+  // This environment's pages are edited on another site
+  // (`MOSAIC_AUTHORING_URL`): send edit and create requests there, so
+  // nobody edits here against this environment's branch.
+  if (AUTHORING_URL && (sp.edit === '1' || sp.new === '1')) {
+    redirect(authoringHref(pathname, sp));
+  }
+
   // For a normal view/edit request a missing page is a 404. For
   // a `?new=1` request a missing page is EXPECTED (the file
   // doesn't exist yet — we're about to create it) so we hand
@@ -208,15 +221,27 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   // to the same 404 the view branch would have produced.
   const newRequested = sp.new === '1';
   const newPossible = newRequested && !shouldPrerenderSnapshot;
+  // Only a signed-in editor can create a page, so check the session
+  // before looking up the missing page's folder: that can take a
+  // content-server request per folder level. The session is reused below.
+  const createSessionPromise =
+    AUTH_ENABLED && newPossible && resolved.kind === 'not-found' && !resolved.redirectLimitReached
+      ? auth()
+      : undefined;
+  const createUser = (await createSessionPromise)?.user;
 
   // Apply the dev capability-bypass to the shared config before
   // anyone (server gate, store, client hook) reads it. The override
   // is the closed default — `{ writable: true }` — applied via a
   // shallow merge so authored fields (header, footer, etc.) are
-  // preserved. A miss carries the shared config of the folder the
-  // missing page would live in, so the same gate covers the create
-  // flow; apply the bypass before discriminating.
-  const sharedConfig = withCapabilityBypass(resolved.sharedConfig);
+  // preserved. Only an editor's create request needs the source's
+  // creation metadata.
+  const sharedConfig =
+    createUser && isAuthorizedEditor(createUser)
+      ? await getNewPageSharedConfig(path.posix.dirname(resolved.pathname), mode, contentUrl, {
+          transformSharedConfig: withCapabilityBypass
+        })
+      : withCapabilityBypass(resolved.sharedConfig);
 
   // Source-capability gate. Absent capabilities (no shared-config
   // for the subtree, or a source that hasn't opted in) means
@@ -237,6 +262,10 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   const canonicalPathname =
     resolved.kind === 'mdx'
       ? canonicalRoute(resolved.mdx.frontmatter, resolved.pathname)
+      : undefined;
+  const canonicalHref =
+    resolved.kind === 'mdx'
+      ? canonicalRouteHref(resolved.mdx.frontmatter, resolved.pathname)
       : undefined;
 
   // `resolved.kind === 'mdx' | 'not-found'` from here on. For the
@@ -269,7 +298,7 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   // Send readers to the public canonical edit URL. The editor still
   // receives the backing file as its raw-source/save target below.
   if (newRequested && resolved.kind === 'mdx' && isWritableSource) {
-    redirect(`${canonicalPathname ?? resolvedPathname}?edit=1&existed=1`);
+    redirect(`${canonicalHref ?? pathname}?edit=1&existed=1`);
   }
 
   // Edit-mode gate: only honour `?edit=1` for signed-in users on a
@@ -304,7 +333,8 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   const editPossible = editRequested && !shouldPrerenderSnapshot;
   // Auth is required for both the edit and the create branch.
   // Compute once + share the resulting session promise so we
-  // never pay for two `auth()` calls in a single request.
+  // never pay for two `auth()` calls in a single request (a create
+  // request has already started it, above).
   //
   // `AUTH_ENABLED` is the deployment-wide switch (see `src/auth.ts`).
   // When false, the editor is unreachable end-to-end: `auth()` is the
@@ -312,7 +342,7 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   // avoids importing the session-resolution path at all on no-auth
   // deployments (helping bundlers tree-shake more aggressively).
   const authPossible = AUTH_ENABLED && (editPossible || newPossible) && isWritableSource;
-  const sessionPromise = authPossible ? auth() : Promise.resolve(null);
+  const sessionPromise = authPossible ? createSessionPromise ?? auth() : Promise.resolve(null);
   // Raw-source fetch is only meaningful for the edit branch.
   // For the create branch we synthesise a raw envelope below
   // (`effectiveRawSource`) around the same template bytes the
@@ -322,8 +352,12 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   // Gated on `isWritableSource` too — no point fetching raw
   // bytes for a page the editor will refuse to mount.
   const rawSourcePromise =
-    editPossible && isWritableSource
-      ? getMdxRawSource(resolvedPathname, mode, contentUrl)
+    editPossible && isWritableSource && resolved.kind === 'mdx'
+      ? getMdxRawSource(
+          resolvedPathname.split('/').map(encodeURIComponent).join('/'),
+          mode,
+          contentUrl
+        )
       : Promise.resolve(undefined);
   const [session, rawSource] = await Promise.all([sessionPromise, rawSourcePromise]);
   const isEditor = session?.user != null && isAuthorizedEditor(session.user);
@@ -453,8 +487,8 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
         request, no remount. See `CanonicalizeUrl.tsx`. Aliases keep
         their URL; `generateMetadata` points them at the canonical.
       */}
-      {canonicalPathname && isFolderIndexRedirect(pathname, canonicalPathname) && (
-        <CanonicalizeUrl canonical={canonicalPathname} />
+      {canonicalHref && isFolderIndexRedirect(pathname, canonicalHref) && (
+        <CanonicalizeUrl canonical={canonicalHref} />
       )}
       {/* The header and body resolve relative URLs from the same canonical
           content route, even when this request uses a short URL or alias. */}

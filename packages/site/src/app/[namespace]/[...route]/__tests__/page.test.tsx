@@ -10,15 +10,20 @@ const loaders = vi.hoisted(() => ({
   generateMosaicStaticParams: vi.fn(),
   resolveMosaicMode: vi.fn()
 }));
-const editor = vi.hoisted(() => ({ enabled: false }));
+const newPageSources = vi.hoisted(() => ({ newPageWritable: vi.fn() }));
+const editor = vi.hoisted(() => ({ enabled: false, signedIn: true }));
 const connection = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock('../../../../../../site-middleware/src/cachedLoaders.js', () => loaders);
+vi.mock('../../../../../../site-middleware/src/newPageSources.js', () => newPageSources);
 vi.mock('@jpmorganchase/mosaic-site-middleware', async () => ({
   ...loaders,
   ...(await vi.importActual('../../../../../../site-middleware/src/resolveContent.js')),
   serializeMdxForClient: async () => ({ compiledSource: '', frontmatter: {} })
 }));
+vi.mock('@jpmorganchase/mosaic-site-middleware/metadata', () =>
+  vi.importActual('../../../../../../site-middleware/src/metadata.js')
+);
 vi.mock('next/server', () => ({ connection }));
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -32,7 +37,7 @@ vi.mock('../../../../auth', () => ({
   get AUTH_ENABLED() {
     return editor.enabled;
   },
-  auth: async () => (editor.enabled ? { user: { name: 'Editor' } } : null),
+  auth: async () => (editor.enabled && editor.signedIn ? { user: { name: 'Editor' } } : null),
   isAuthorizedEditor: () => editor.enabled
 }));
 vi.mock('../../../providers', () => ({
@@ -77,6 +82,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   editor.enabled = false;
+  editor.signedIn = true;
   vi.stubEnv('NODE_ENV', 'production');
   loaders.getSharedConfig.mockResolvedValue({
     header: { homeLink: './index', logo: './logo.svg' }
@@ -130,6 +136,26 @@ describe.each(['active', 'snapshot-file'] as const)('document routing in %s mode
     expect(html).toContain('data-frame-route="/docs/start/index"');
     expect(html).not.toContain('data-canonical-url');
     expect(metadata.alternates?.canonical).toBe('/docs/start/index');
+  });
+
+  test('canonicalizes a folder with a literal percent escape and hash using its URL pathname', async () => {
+    const folder = '/docs/guide%20#part';
+    const href = '/docs/guide%2520%23part/index';
+    const page = {
+      kind: 'mdx',
+      raw: 'Guide',
+      frontmatter: { title: 'Guide', route: `${folder}/index`, fullPath: `${folder}/index.mdx` }
+    };
+    loaders.getMdxRaw.mockImplementation(async pathname =>
+      mode === 'active' && pathname === '/docs/guide%2520%23part'
+        ? { kind: 'redirect', destination: href }
+        : page
+    );
+    const { default: Page, generateMetadata } = await import('../page');
+    const props = request('docs', ['guide%20#part']);
+
+    expect(renderToStaticMarkup(await Page(props))).toContain(`data-canonical-url="${href}"`);
+    expect((await generateMetadata(props)).alternates?.canonical).toBe(href);
   });
 
   test('composes reusable metadata with the existing host social branding unchanged', async () => {
@@ -282,6 +308,67 @@ describe('namespace root page', () => {
   });
 });
 
+describe('create requests', () => {
+  const create = () => ({
+    ...request('docs', ['guides', 'new-page']),
+    searchParams: Promise.resolve({ new: '1', title: 'New page' })
+  });
+
+  beforeEach(() => {
+    vi.stubEnv('MOSAIC_MODE', 'active');
+    editor.enabled = true;
+    loaders.resolveMosaicMode.mockReturnValue({ mode: 'active', contentUrl: 'http://content' });
+    loaders.getMdxRaw.mockResolvedValue({ kind: 'not-found' });
+    loaders.getSharedConfig.mockImplementation(async (pathname: string) =>
+      pathname === '/docs/index' ? { header: { title: 'Docs' } } : undefined
+    );
+    newPageSources.newPageWritable.mockResolvedValue(true);
+  });
+
+  test('opens the editor in a new folder with the layout config of the folder above', async () => {
+    const { default: Page } = await import('../page');
+    const html = renderToStaticMarkup(await Page(create()));
+
+    expect(html).toContain('data-editor-route="/docs/guides/new-page"');
+    expect(html).toContain('data-frame-title="Docs"');
+  });
+
+  test.each([
+    ['auth is off', { enabled: false }],
+    ['nobody is signed in', { signedIn: false }]
+  ])("doesn't look up the new page's folder when %s", async (_, state) => {
+    Object.assign(editor, state);
+    const { default: Page } = await import('../page');
+
+    await expect(Page(create())).rejects.toThrow('not-found');
+    expect(newPageSources.newPageWritable).not.toHaveBeenCalled();
+    // Only `resolveContent`'s read of the requested page's folder.
+    expect(loaders.getSharedConfig).toHaveBeenCalledOnce();
+  });
+
+  test("doesn't search for layout config in a folder new pages can't be created in", async () => {
+    newPageSources.newPageWritable.mockResolvedValue(false);
+    const { default: Page } = await import('../page');
+
+    await expect(Page(create())).rejects.toThrow('not-found');
+    expect(newPageSources.newPageWritable).toHaveBeenCalledOnce();
+    expect(loaders.getSharedConfig).toHaveBeenCalledOnce();
+  });
+
+  test('keeps the layout config of a folder the dev bypass makes writable', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('MOSAIC_DEV_BYPASS_CAPABILITY_GATE', 'true');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    newPageSources.newPageWritable.mockResolvedValue(false);
+    const { default: Page } = await import('../page');
+    const html = renderToStaticMarkup(await Page(create()));
+
+    expect(html).toContain('data-editor-route="/docs/guides/new-page"');
+    expect(html).toContain('data-frame-title="Docs"');
+    warn.mockRestore();
+  });
+});
+
 describe('alias editor context', () => {
   beforeEach(() => {
     vi.stubEnv('MOSAIC_MODE', 'active');
@@ -326,6 +413,44 @@ describe('alias editor context', () => {
     ).rejects.toThrow('redirect: /docs/start/index?edit=1&existed=1');
   });
 
+  test('retains reserved characters in the redirect to edit an existing page', async () => {
+    loaders.getMdxRaw.mockResolvedValue({
+      kind: 'mdx',
+      raw: '# Start',
+      frontmatter: {
+        title: 'Start',
+        route: '/docs/start#here?next',
+        fullPath: '/docs/start#here?next.mdx'
+      }
+    });
+    loaders.getSharedConfig.mockResolvedValue({ sourceCapabilities: { writable: true } });
+    const { default: Page } = await import('../page');
+
+    await expect(
+      Page({ ...request('quickstart'), searchParams: Promise.resolve({ new: '1' }) })
+    ).rejects.toThrow('redirect: /docs/start%23here%3Fnext?edit=1&existed=1');
+  });
+
+  test('encodes the raw read URL and keeps the editor backing path literal', async () => {
+    loaders.getMdxRaw.mockResolvedValue({
+      kind: 'mdx',
+      raw: '# Start',
+      frontmatter: { title: 'Start', fullPath: '/docs/100% guide/start#here.mdx' }
+    });
+    loaders.getSharedConfig.mockResolvedValue({ sourceCapabilities: { writable: true } });
+    const { default: Page } = await import('../page');
+    const html = renderToStaticMarkup(
+      await Page({ ...request('quickstart'), searchParams: Promise.resolve({ edit: '1' }) })
+    );
+
+    expect(loaders.getMdxRawSource).toHaveBeenCalledWith(
+      '/docs/100%25%20guide/start%23here.mdx',
+      'active',
+      'http://content'
+    );
+    expect(html).toContain('data-editor-route="/docs/100% guide/start#here.mdx"');
+  });
+
   test('keeps per-page header precedence without accepting authored write capabilities', async () => {
     loaders.getMdxRaw.mockResolvedValue({
       kind: 'mdx',
@@ -349,5 +474,42 @@ describe('alias editor context', () => {
     expect(html).toContain('data-frame-title="Page override"');
     expect(html).not.toContain('data-editor-route');
     expect(loaders.getMdxRawSource).not.toHaveBeenCalled();
+  });
+});
+
+describe('authoring site', () => {
+  beforeEach(() => {
+    vi.stubEnv('MOSAIC_MODE', 'active');
+    vi.stubEnv('MOSAIC_AUTHORING_URL', 'https://dev.example.com/');
+    editor.enabled = true;
+    loaders.resolveMosaicMode.mockReturnValue({ mode: 'active', contentUrl: 'http://content' });
+    loaders.getMdxRaw.mockImplementation(async (pathname: string) =>
+      pathname === '/docs/index' ? document('Docs home', '/docs/index') : { kind: 'not-found' }
+    );
+    loaders.getSharedConfig.mockResolvedValue({ sourceCapabilities: { writable: true } });
+  });
+
+  test('sends an edit request to the same page on the authoring site', async () => {
+    const { default: Page } = await import('../page');
+    await expect(
+      Page({ ...request('docs', ['index']), searchParams: Promise.resolve({ edit: '1' }) })
+    ).rejects.toThrow('redirect: https://dev.example.com/docs/index?edit=1');
+    expect(loaders.getMdxRawSource).not.toHaveBeenCalled();
+  });
+
+  test('sends a create request there with its title', async () => {
+    const { default: Page } = await import('../page');
+    await expect(
+      Page({
+        ...request('docs', ['new.mdx']),
+        searchParams: Promise.resolve({ new: '1', title: 'A new page' })
+      })
+    ).rejects.toThrow('redirect: https://dev.example.com/docs/new.mdx?new=1&title=A+new+page');
+  });
+
+  test('renders a page as usual', async () => {
+    const { default: Page } = await import('../page');
+    const html = renderToStaticMarkup(await Page(request('docs', ['index'])));
+    expect(html).toContain('Docs home');
   });
 });

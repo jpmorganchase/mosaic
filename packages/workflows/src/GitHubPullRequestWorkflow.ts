@@ -12,6 +12,7 @@ import type {
 } from '@jpmorganchase/mosaic-types';
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 
+import { finishSavedPage } from './formatSavedPage.js';
 import { renamePageIfRequested } from './renamePageIfRequested.js';
 import { resolveInside, stripPrefixDir, toSafeIdentifier } from './safePaths.js';
 import { stripUndefined } from './stripUndefined.js';
@@ -21,6 +22,7 @@ import {
   prepareCommitMessage,
   type CommitMessageOption
 } from './commitMessage.js';
+import { checkSaveSource } from './checkSaveSource.js';
 
 function getErrorMessage(error: unknown) {
   if (error instanceof Error) return error.message;
@@ -31,6 +33,7 @@ interface GitHubPullRequestWorkflowData {
   user: { id?: string; sid?: string; name: string; email: string };
   markdown: string;
   commitMessage?: string;
+  expectedSourceHash?: string;
   /**
    * Optional authored frontmatter (bare YAML, no `---` fences)
    * from the in-browser editor's Frontmatter tab. When present
@@ -106,6 +109,7 @@ export async function createPullRequest(
     frontmatter,
     targetRoute,
     isNewPage,
+    expectedSourceHash,
     commitMessage: messageOverride
   }: GitHubPullRequestWorkflowData
 ) {
@@ -118,7 +122,7 @@ export async function createPullRequest(
     prefixDir
   } = sourceOptions;
 
-  if (!repoUrl || typeof markdown !== 'string' || (!isNewPage && !markdown)) {
+  if (!repoUrl || typeof markdown !== 'string') {
     sendWorkflowProgressMessage('A repository URL and page content are required to save.', 'ERROR');
     return false;
   }
@@ -186,6 +190,8 @@ export async function createPullRequest(
      *   clobber won).
      */
     let nextMeta: Record<string, unknown>;
+    // The page before the save; stays `undefined` for a new page.
+    let originalPage: string | undefined;
     if (isNewPage) {
       // Race-protection: if two authors picked the same new
       // route concurrently and the other one's PR already
@@ -231,6 +237,7 @@ export async function createPullRequest(
       sendWorkflowProgressMessage('Creating new page', 'IN_PROGRESS');
     } else {
       const rawPage = await fs.promises.readFile(pathOnDisk);
+      originalPage = rawPage.toString();
       const { content: _content, ...metadata } = await mdx.deserialise(pathOnDisk, rawPage);
 
       /**
@@ -253,6 +260,18 @@ export async function createPullRequest(
        * what a manual editor edit would do).
        */
       nextMeta = metadata as Record<string, unknown>;
+      const sourceError = checkSaveSource(rawPage, expectedSourceHash);
+      if (sourceError) {
+        sendWorkflowProgressMessage(sourceError, 'ERROR');
+        return false;
+      }
+      if (markdown.trim() === '' && _content?.trim() !== '') {
+        sendWorkflowProgressMessage(
+          'Cannot save an empty body over existing page content.',
+          'ERROR'
+        );
+        return false;
+      }
       if (typeof frontmatter === 'string') {
         try {
           const parsed = (parseFrontmatter(`---\n${frontmatter}\n---\n`).data ?? {}) as Record<
@@ -301,7 +320,8 @@ export async function createPullRequest(
     if (!isNewPage) {
       sendWorkflowProgressMessage('Updated page content', 'IN_PROGRESS');
     }
-    await fs.promises.writeFile(pathOnDisk, await mdx.serialise(pathOnDisk, updatedPage));
+    const serialised = (await mdx.serialise(pathOnDisk, updatedPage)).toString();
+    await fs.promises.writeFile(pathOnDisk, serialised);
     sendWorkflowProgressMessage('Saved page', 'IN_PROGRESS');
 
     /**
@@ -311,6 +331,7 @@ export async function createPullRequest(
      * `addChanges` so the worktree is never left in a half-edited
      * state.
      */
+    let savedPath = pathOnDisk;
     if (typeof targetRoute === 'string' && targetRoute !== filePath) {
       const renameResult = await renamePageIfRequested({
         filePath,
@@ -325,7 +346,22 @@ export async function createPullRequest(
         sendWorkflowProgressMessage(renameResult.error, 'ERROR');
         return { error: renameResult.error, source: repoInstance.name };
       }
+      savedPath = renameResult.newPathOnDisk ?? pathOnDisk;
     }
+
+    // Formatted the way the repository's Prettier setup would format the
+    // page at its final path, with the blank lines the editor dropped put
+    // back, so a save only changes what the author changed (see
+    // `./formatSavedPage.ts`).
+    await fs.promises.writeFile(
+      savedPath,
+      await finishSavedPage({
+        filePath: savedPath,
+        content: serialised,
+        original: originalPage,
+        repoDir: repoInstance.dir
+      })
+    );
 
     /** create a new fetcher with proxy agent configured if required. */
     const fetcher: typeof undiciFetch = proxyEndpoint

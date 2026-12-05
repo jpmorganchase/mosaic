@@ -20,6 +20,10 @@ import { resolve } from 'node:path';
 const siteRoot = resolve(import.meta.dirname, '..');
 const ROUTES = [
   {
+    path: 'src/app/api/authoring/route.ts',
+    why: 'Static exports embed the authoring destination at build time and do not request runtime configuration.'
+  },
+  {
     path: 'src/app/api/auth/[...nextauth]/route.ts',
     why: 'Authentication requires a server runtime; not available in a CDN-only static export.',
     staticParams: { nextauth: ['stub'] }
@@ -31,6 +35,10 @@ const ROUTES = [
   {
     path: 'src/app/api/content/ready/route.ts',
     why: 'The cold-start readiness probe is a dev-mode helper for the active-mode Mosaic CLI; static exports have no upstream to probe.'
+  },
+  {
+    path: 'src/app/api/content/new-page/route.ts',
+    why: 'The New Page check needs a server runtime; the content editor is not available in a static export.'
   },
   {
     path: 'src/app/api/search/route.ts',

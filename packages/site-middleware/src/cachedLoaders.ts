@@ -7,6 +7,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'node:crypto';
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
 import { parseFrontmatter as parseFrontmatterBlock } from '@jpmorganchase/mosaic-serialisers/frontmatter';
@@ -15,6 +16,7 @@ import type { SharedConfig } from '@jpmorganchase/mosaic-store';
 
 import { loadLocalFile } from './loaders/index.js';
 import { MOSAIC_CONTENT_CACHE_TAG } from './cacheTags.js';
+import { decodeContentPath } from './contentPaths.js';
 import { getSnapshotIdentity, getSnapshotRoot, type SnapshotIdentity } from './snapshotIdentity.js';
 
 if (typeof window !== 'undefined') {
@@ -122,36 +124,9 @@ function withCrossRequestCache<TArgs extends unknown[], TResult>(
 // Shared-config loader
 // ---------------------------------------------------------------------------
 
-/**
- * Derive the subtree path the shared-config lives under. The legacy
- * regex (`/(.*)[!/]/`) consumes everything up to the last `/` or `!`,
- * which on `/mosaic/getting-started/index` yields `/mosaic/getting-started`.
- * Preserved verbatim so behaviour matches the middleware path.
- */
+/** A trailing slash asks for the folder's own config. */
 function deriveSharedConfigUrlPath(pathname: string): string {
-  const matches = pathname.match(/(.*)[!/]/);
-  return matches?.length ? matches[1] : '';
-}
-
-/**
- * Route params reach the loaders percent-encoded (`/docs/a%20b`), but
- * snapshot files use the decoded name (`docs/a b`).
- *
- * Returns `undefined` for malformed encodings and for paths that, once
- * decoded, could step outside the snapshot: `.`/`..` segments (for
- * example from an encoded `..%2F`), backslashes and NUL bytes. Callers
- * treat that as "not found".
- */
-function decodeSnapshotPath(urlPath: string): string | undefined {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(urlPath);
-  } catch {
-    return undefined;
-  }
-  if (decoded.includes('\\') || decoded.includes('\0')) return undefined;
-  if (decoded.split('/').some(segment => segment === '.' || segment === '..')) return undefined;
-  return decoded;
+  return pathname.slice(0, Math.max(0, pathname.lastIndexOf('/')));
 }
 
 function safeJsonParse<T = unknown>(raw: string | null | undefined, source: string): T | undefined {
@@ -172,7 +147,7 @@ const loadSharedConfigImpl = async (
   contentUrl: string
 ): Promise<SharedConfig | undefined> => {
   if (mode === 'snapshot-file') {
-    const snapshotPath = decodeSnapshotPath(urlPath);
+    const snapshotPath = decodeContentPath(urlPath);
     if (snapshotPath === undefined) return undefined;
     const filePath = path.join(getSnapshotRoot(), snapshotPath, 'shared-config.json');
     try {
@@ -279,7 +254,7 @@ const loadMdxRawImpl = async (
   const normalized = normalizeMdxUrl(pathname);
 
   if (mode === 'snapshot-file') {
-    const snapshotPath = decodeSnapshotPath(normalized);
+    const snapshotPath = decodeContentPath(normalized);
     if (snapshotPath === undefined) return { kind: 'not-found' };
     const filePath = path.join(getSnapshotRoot(), snapshotPath);
     try {
@@ -371,7 +346,7 @@ export const getMdxRaw = cache(async (pathname: string, mode: MosaicMode, conten
  * messages share one set of names.
  */
 export type MdxRawSourceResult =
-  | { kind: 'raw'; bytes: string; namespace: string | undefined }
+  | { kind: 'raw'; bytes: string; namespace: string | undefined; sourceHash?: string }
   | { kind: 'not-found' }
   | { kind: 'no-matching-source' }
   | { kind: 'unsupported-source'; modulePath: string | undefined }
@@ -429,9 +404,14 @@ const loadMdxRawSourceImpl = async (
   });
 
   if (response.ok) {
-    const bytes = await response.text();
+    const raw = await response.arrayBuffer();
     const namespace = response.headers.get('x-mosaic-raw-namespace') ?? undefined;
-    return { kind: 'raw', bytes, namespace };
+    return {
+      kind: 'raw',
+      bytes: new TextDecoder().decode(raw),
+      namespace,
+      sourceHash: createHash('sha256').update(new Uint8Array(raw)).digest('hex')
+    };
   }
 
   if (response.status === 404) {
@@ -458,24 +438,14 @@ const loadMdxRawSourceImpl = async (
   );
 };
 
-const loadMdxRawSourceCached = withCrossRequestCache(
-  loadMdxRawSourceImpl,
-  ['mosaic', 'mdxRaw'],
-  // Loader signature: `(pathname, mode, contentUrl)`. Mode is the
-  // second arg.
-  ([, mode]) => mode,
-  result => result.kind !== 'not-found'
-);
-
 /**
- * Resolve the **raw on-disk source** for a route, bypassing the
- * Mosaic plugin pipeline. See {@link MdxRawSourceResult} for the
+ * Resolve the **raw on-disk source** for a percent-encoded URL pathname,
+ * bypassing the Mosaic plugin pipeline. See {@link MdxRawSourceResult} for the
  * outcome shape.
  *
- * Cache wiring mirrors {@link getMdxRaw}: per-request `cache()`
- * + cross-request `unstable_cache` tagged with
- * `MOSAIC_CONTENT_CACHE_TAG`. The editor only fetches this on
- * its initial mount per page, so cache pressure is low.
+ * Deduplicate within one request. Reopening the editor after a save conflict
+ * must read the current authored file even if page views use persistent
+ * active-mode caching.
  *
  * Note: snapshot deployments return `unavailable-in-mode` —
  * snapshots hold post-plugin VFS bytes, not raw source. The
@@ -483,10 +453,7 @@ const loadMdxRawSourceCached = withCrossRequestCache(
  * with a signed-in user, so this is the expected combination
  * in practice.
  */
-export const getMdxRawSource = cache(
-  async (pathname: string, mode: MosaicMode, contentUrl: string) =>
-    loadMdxRawSourceCached(pathname, mode, contentUrl)
-);
+export const getMdxRawSource = cache(loadMdxRawSourceImpl);
 
 // ---------------------------------------------------------------------------
 // Tag-suggestions loader
