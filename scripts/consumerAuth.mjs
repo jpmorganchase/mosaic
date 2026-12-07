@@ -192,7 +192,9 @@ export async function verifyAuthConsumers({ consumer, siteConsumer, root, run })
 
   // A separate root prevents Next from discovering the template's instrumentation
   // through an inferred Turbopack workspace root. All Mosaic packages stay packed.
-  const authHost = await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-auth-consumer-'));
+  const authHost = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-auth-consumer-'))
+  );
   try {
     const manifest = JSON.parse(await fs.readFile(path.join(consumer, 'package.json'), 'utf8'));
     manifest.name = 'mosaic-auth-consumer';
@@ -254,7 +256,7 @@ export async function verifyAuthConsumers({ consumer, siteConsumer, root, run })
     console.log(
       'Installed-auth host passed strict Mosaic adapter declarations and real Auth.js runtime SSR/hydration; upstream Auth.js declarations are outside this fixture boundary'
     );
-    assert.equal(path.dirname(authHost), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(authHost), await fs.realpath(os.tmpdir()));
     assert.ok(path.basename(authHost).startsWith('mosaic-auth-consumer-'));
     await fs.rm(authHost, { recursive: true, force: true });
   } catch (error) {

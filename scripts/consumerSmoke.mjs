@@ -189,10 +189,10 @@ try {
   console.log('Standalone packed site lint passed and detected a deliberate TypeScript error');
   await verifyAuthConsumers({ consumer, siteConsumer, root, run });
   // Only remove the isolated directory created by this invocation.
-  assert.equal(path.dirname(consumer), path.resolve(os.tmpdir()));
+  assert.equal(path.dirname(consumer), await fs.realpath(os.tmpdir()));
   assert.ok(path.basename(consumer).startsWith('mosaic-consumer-'));
   await fs.rm(consumer, { recursive: true, force: true });
-  assert.equal(path.dirname(siteConsumer), path.resolve(os.tmpdir()));
+  assert.equal(path.dirname(siteConsumer), await fs.realpath(os.tmpdir()));
   assert.ok(path.basename(siteConsumer).startsWith('mosaic-site-consumer-'));
   await fs.rm(siteConsumer, { recursive: true, force: true });
 } catch (error) {
