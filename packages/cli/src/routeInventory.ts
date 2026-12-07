@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { SnapshotRoute } from '@jpmorganchase/mosaic-types';
+import type { IUnionVolume, SnapshotRoute } from '@jpmorganchase/mosaic-types';
 
 const GENERATED_FILES = new Set([
   'mosaic-snapshot.json',
@@ -14,12 +14,20 @@ const GENERATED_FILES = new Set([
   'llms-full.txt'
 ]);
 
+interface RouteMetadata {
+  realpath(file: string): Promise<string>;
+  stat(file: string): Promise<{ isDirectory(): boolean; isFile(): boolean }>;
+  readdir(file: string): Promise<string[]>;
+}
+
 interface RouteInventoryOptions {
   root: string;
   files: string[];
   aliases: string[];
   pageExtensions: string[];
   ignorePages?: string[];
+  metadata?: RouteMetadata;
+  paths?: Pick<typeof path, 'join' | 'relative' | 'isAbsolute' | 'dirname' | 'sep'>;
 }
 
 const isPublicPath = (value: string) =>
@@ -34,47 +42,49 @@ const isPublicPath = (value: string) =>
       .every(segment => segment && !segment.startsWith('.')));
 
 /**
- * Enumerate the completed output, not frontmatter or the SEO sitemap. Reading
- * the exported files also observes the CLI's JSON merges and alias collisions.
- * No file contents are parsed and no source ordering is inferred here.
+ * Enumerate filesystem metadata, not frontmatter or the SEO sitemap.
+ * Snapshot builds use the exported output to observe JSON merges and alias
+ * collisions; active mode uses the scoped live filesystem. No contents are read.
  */
 export async function buildRouteInventory({
   root,
   files,
   aliases,
   pageExtensions,
-  ignorePages = []
+  ignorePages = [],
+  metadata = fs,
+  paths = path
 }: RouteInventoryOptions): Promise<SnapshotRoute[]> {
-  const snapshotRoot = await fs.realpath(root);
+  const snapshotRoot = await metadata.realpath(root);
   const eligible = (file: string) =>
     isPublicPath(file) &&
     pageExtensions.some(extension => file.endsWith(extension)) &&
     !ignorePages.some(ignored => file.endsWith(ignored)) &&
     !GENERATED_FILES.has(path.posix.basename(file));
-  const diskPath = (file: string) => path.join(snapshotRoot, file);
+  const diskPath = (file: string) => paths.join(snapshotRoot, file);
   const sourcePath = (realPath: string) => {
-    const relative = path.relative(snapshotRoot, realPath);
-    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    const relative = paths.relative(snapshotRoot, realPath);
+    if (relative === '..' || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) {
       throw new Error(`Snapshot route resolves outside its output directory: ${realPath}`);
     }
-    return `/${relative.split(path.sep).join('/')}`;
+    return `/${relative.split(paths.sep).join('/')}`;
   };
   const candidates = new Set(files.filter(eligible));
   const visitAlias = async (alias: string, ancestors = new Set<string>()) => {
     if (!isPublicPath(alias)) return;
     let target: string;
     try {
-      target = await fs.realpath(diskPath(alias));
+      target = await metadata.realpath(diskPath(alias));
     } catch (error) {
       throw new Error(`Snapshot alias '${alias}' is dangling or cyclic`, { cause: error });
     }
     const targetPath = sourcePath(target);
-    if ((await fs.stat(target)).isDirectory()) {
+    if ((await metadata.stat(target)).isDirectory()) {
       if (ancestors.has(target)) throw new Error(`Snapshot directory alias '${alias}' is cyclic`);
       const nextAncestors = new Set(ancestors).add(target);
       // Walk existing entries, including extensionless/nested aliases. Tracking
       // real directories bounds recursion even when an alias points to a parent.
-      for (const entry of await fs.readdir(target))
+      for (const entry of await metadata.readdir(target))
         await visitAlias(`${alias}/${entry}`, nextAncestors);
       candidates.add(alias);
     } else if (eligible(targetPath)) {
@@ -100,9 +110,9 @@ export async function buildRouteInventory({
     // do not invent extensionless routes for arbitrary custom page extensions.
     let target = diskPath(candidate.endsWith('/index') ? `${candidate}.mdx` : candidate);
     try {
-      if ((await fs.stat(target)).isDirectory()) target = path.join(target, 'index');
-      const realPath = await fs.realpath(target);
-      if (!(await fs.stat(realPath)).isFile()) continue;
+      if ((await metadata.stat(target)).isDirectory()) target = paths.join(target, 'index');
+      const realPath = await metadata.realpath(target);
+      if (!(await metadata.stat(realPath)).isFile()) continue;
       const sourcePathname = sourcePath(realPath);
       if (!eligible(sourcePathname)) continue;
       routes.push({
@@ -115,4 +125,37 @@ export async function buildRouteInventory({
     }
   }
   return routes.sort((a, b) => (a.pathname < b.pathname ? -1 : a.pathname > b.pathname ? 1 : 0));
+}
+
+/** Enumerate fresh scoped live metadata without invoking page read hooks. */
+export async function buildLiveRouteInventory({
+  filesystem,
+  pageExtensions,
+  ignorePages
+}: {
+  filesystem: IUnionVolume;
+  pageExtensions: string[];
+  ignorePages?: string[];
+}): Promise<SnapshotRoute[]> {
+  const files = await filesystem.promises.glob('**', { cwd: '/', onlyFiles: true });
+  const aliases = Object.entries(filesystem.symlinksToJSON())
+    .filter(
+      ([alias, targets]) =>
+        !alias.startsWith('/.tags') && targets.some(({ target }) => !target.startsWith('/.tags'))
+    )
+    .map(([alias]) => alias);
+  if (!files.length && !aliases.length) return [];
+  return buildRouteInventory({
+    root: '/',
+    files,
+    aliases,
+    pageExtensions,
+    ignorePages,
+    paths: path.posix,
+    metadata: {
+      realpath: async file => String(await filesystem.promises.realpath(file)),
+      stat: file => filesystem.promises.stat(file),
+      readdir: async file => (await filesystem.promises.readdir(file)).map(String)
+    }
+  });
 }

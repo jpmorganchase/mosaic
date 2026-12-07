@@ -23,6 +23,8 @@ import {
 } from '@jpmorganchase/mosaic-store';
 import {
   generateMosaicStaticParams,
+  hasMosaicRoute,
+  type MosaicRouteLookupOptions,
   mapMosaicStaticParams,
   type SnapshotRoute
 } from '@jpmorganchase/mosaic-site-middleware/routes';
@@ -127,3 +129,22 @@ export const tree = buildSidebarTree(pages, {
   }),
   compareNodes: (a, b) => compareSidebarNodes(a, b) || a.name.localeCompare(b.name)
 });
+
+export const routeCheck: (pathname: string, options: MosaicRouteLookupOptions) => Promise<boolean> =
+  hasMosaicRoute;
+export const snapshotRouteExists = () =>
+  hasMosaicRoute('/salt', { mode: 'snapshot-file', pageExtensions: ['.mdx'] });
+export const activeRouteExists = () =>
+  hasMosaicRoute('/salt', {
+    mode: 'active',
+    contentUrl: 'http://localhost:8080',
+    pageExtensions: ['.mdx']
+  });
+export function invalidRouteOptions() {
+  // @ts-expect-error An explicit mode is required.
+  void hasMosaicRoute('/salt', { pageExtensions: ['.mdx'] });
+  // @ts-expect-error Hosts must state which file extensions they render.
+  void hasMosaicRoute('/salt', { mode: 'snapshot-file' });
+  // @ts-expect-error Unsupported modes are not part of the lookup contract.
+  void hasMosaicRoute('/salt', { mode: 'snapshot-s3', pageExtensions: ['.mdx'] });
+}

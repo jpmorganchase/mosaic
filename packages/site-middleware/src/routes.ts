@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { SnapshotRoute, SnapshotRoutes } from '@jpmorganchase/mosaic-types';
+import type { MosaicMode, SnapshotRoute, SnapshotRoutes } from '@jpmorganchase/mosaic-types';
 import { getSnapshotRoot } from './snapshotIdentity.js';
 
 export type { SnapshotRoute, SnapshotRoutes };
@@ -37,6 +37,23 @@ function validPath(value: unknown, encoded: boolean): value is string {
     });
 }
 
+function validRoutes(value: unknown): value is SnapshotRoute[] {
+  if (!Array.isArray(value)) return false;
+  const seen = new Set<string>();
+  for (const route of value) {
+    if (
+      !isObject(route) ||
+      !hasKeys(route, ['pathname', 'sourcePathname']) ||
+      !validPath(route.pathname, true) ||
+      !validPath(route.sourcePathname, false) ||
+      seen.has(route.pathname)
+    )
+      return false;
+    seen.add(route.pathname);
+  }
+  return true;
+}
+
 /** Validate the public, versioned artifact. An empty inventory is valid. */
 export function parseSnapshotRoutes(value: unknown, snapshotId?: string): SnapshotRoutes {
   const fail = () => new Error(`Invalid or unsupported ${ROUTES_FILE}. ${regenerate}`);
@@ -47,21 +64,9 @@ export function parseSnapshotRoutes(value: unknown, snapshotId?: string): Snapsh
     typeof value.snapshotId !== 'string' ||
     !UUID.test(value.snapshotId) ||
     (snapshotId !== undefined && value.snapshotId !== snapshotId) ||
-    !Array.isArray(value.routes)
+    !validRoutes(value.routes)
   )
     throw fail();
-  const seen = new Set<string>();
-  for (const route of value.routes) {
-    if (
-      !isObject(route) ||
-      !hasKeys(route, ['pathname', 'sourcePathname']) ||
-      !validPath(route.pathname, true) ||
-      !validPath(route.sourcePathname, false) ||
-      seen.has(route.pathname)
-    )
-      throw fail();
-    seen.add(route.pathname);
-  }
   return value as unknown as SnapshotRoutes;
 }
 
@@ -116,11 +121,7 @@ export interface MosaicRouteSelection {
   allowEmpty?: boolean;
 }
 
-/** Map inventory entries to decoded Next params. The host owns its '/' route. */
-export function mapMosaicStaticParams(
-  routes: readonly SnapshotRoute[],
-  { pageExtensions, include, allowEmpty = false }: MosaicRouteSelection
-): MosaicStaticParams[] {
+function validatePageExtensions(pageExtensions: readonly string[]): void {
   if (
     pageExtensions.length === 0 ||
     pageExtensions.some(extension => !/^\.[^./\\]+$/.test(extension))
@@ -129,6 +130,14 @@ export function mapMosaicStaticParams(
       'Static route selection requires supported pageExtensions, for example [".mdx"].'
     );
   }
+}
+
+/** Map inventory entries to decoded Next params. The host owns its '/' route. */
+export function mapMosaicStaticParams(
+  routes: readonly SnapshotRoute[],
+  { pageExtensions, include, allowEmpty = false }: MosaicRouteSelection
+): MosaicStaticParams[] {
+  validatePageExtensions(pageExtensions);
   const selected = new Map<string, MosaicStaticParams>();
   for (const route of routes) {
     if (!validPath(route.pathname, true) || !validPath(route.sourcePathname, false)) {
@@ -157,4 +166,84 @@ export async function generateMosaicStaticParams({
   ...selection
 }: MosaicRouteSelection & { snapshotDir?: string }): Promise<MosaicStaticParams[]> {
   return mapMosaicStaticParams((await loadSnapshotRoutes(snapshotDir)).routes, selection);
+}
+
+export interface MosaicRouteLookupOptions
+  extends Pick<MosaicRouteSelection, 'pageExtensions' | 'include'> {
+  /** Snapshot inventory on disk, or fresh inventory from the live content server. */
+  mode: MosaicMode;
+  /** Required in active mode; the Mosaic content server base URL. */
+  contentUrl?: string;
+  /** Optional snapshot root, as in loadSnapshotRoutes. */
+  snapshotDir?: string;
+}
+
+/** Normalize a URL pathname once, without allowing encoded path separators. */
+function normalizeRoutePathname(pathname: string): string | undefined {
+  if (typeof pathname !== 'string' || !pathname.startsWith('/') || /[?#]/.test(pathname))
+    return undefined;
+  if (pathname === '/') return pathname;
+  const value = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  if (value === '/') return undefined;
+  try {
+    const encoded = value
+      .split('/')
+      .map(segment => encodeURIComponent(decodeURIComponent(segment)))
+      .join('/');
+    return validPath(encoded, true) ? encoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadActiveRoutes(contentUrl?: string): Promise<SnapshotRoute[]> {
+  if (!contentUrl) throw new Error('Active route lookup requires contentUrl.');
+  const response = await fetch(`${contentUrl.replace(/\/+$/, '')}/${ROUTES_FILE}`, {
+    cache: 'no-store'
+  });
+  if (!response.ok)
+    throw new Error(
+      `Could not load ${ROUTES_FILE}: HTTP ${response.status}. Use a current Mosaic content server.`
+    );
+  let value: unknown;
+  try {
+    value = await response.json();
+  } catch (cause) {
+    throw new Error(`Invalid active route inventory (${ROUTES_FILE}).`, { cause });
+  }
+  if (
+    !isObject(value) ||
+    !hasKeys(value, ['version', 'routes']) ||
+    value.version !== 1 ||
+    !validRoutes(value.routes)
+  ) {
+    throw new Error(
+      `Invalid active route inventory (${ROUTES_FILE}). Use a current Mosaic content server.`
+    );
+  }
+  return value.routes;
+}
+
+/**
+ * Check Mosaic content routability without loading/compiling pages or consulting SEO.
+ * Missing content is false; missing/invalid inventory or transport errors reject.
+ * Folder indexes and aliases come from the inventory, not inferred frontmatter.
+ */
+export async function hasMosaicRoute(
+  pathname: string,
+  { mode, contentUrl, snapshotDir, pageExtensions, include }: MosaicRouteLookupOptions
+): Promise<boolean> {
+  validatePageExtensions(pageExtensions);
+  const normalized = normalizeRoutePathname(pathname);
+  if (normalized === undefined) return false;
+  let routes: SnapshotRoute[];
+  if (mode === 'snapshot-file') routes = (await loadSnapshotRoutes(snapshotDir)).routes;
+  else if (mode === 'active') routes = await loadActiveRoutes(contentUrl);
+  else throw new Error('Route lookup mode must be snapshot-file or active.');
+  return routes.some(
+    route =>
+      route.pathname === normalized &&
+      pageExtensions.some(extension => route.sourcePathname.endsWith(extension)) &&
+      (!include || include(route))
+  );
 }

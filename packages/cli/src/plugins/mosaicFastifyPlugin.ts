@@ -5,6 +5,7 @@ import { MosaicConfig, IUnionVolume } from '@jpmorganchase/mosaic-types';
 import path from 'node:path';
 import fs from 'node:fs';
 
+import { buildLiveRouteInventory } from '../routeInventory.js';
 import { normaliseRawSourceUrl, resolveRawSourcePath } from './resolveRawSourcePath.js';
 
 export interface FastifyMosaicPluginOptions {
@@ -51,6 +52,18 @@ async function fastifyMosaic(fastify: FastifyInstance, options: FastifyMosaicPlu
   const { config, scope, mosaic } = options;
   const fs$ = Array.isArray(scope) ? mosaic.filesystem.scope(scope) : mosaic.filesystem;
   fastify.decorate('mosaic', { config, core: mosaic, fs: fs$, scope });
+
+  // A live inventory has no snapshot completion identity. Never cache it across
+  // source updates or mount changes, and never run page read/compile hooks here.
+  fastify.get('/mosaic-routes.json', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const routes = await buildLiveRouteInventory({
+      filesystem: fs$,
+      pageExtensions: config.pageExtensions ?? ['.mdx'],
+      ignorePages: config.ignorePages
+    });
+    return { version: 1, routes };
+  });
 
   fastify.get('/mosaic-new-page-sources.json', async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');

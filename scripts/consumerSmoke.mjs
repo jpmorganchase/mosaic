@@ -16,8 +16,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // https://github.com/vercel/next.js/issues/99631
 const nextTypeScriptVersion = '6.0.3';
 const yarn = path.join(root, '.yarn/releases/yarn-4.10.3.cjs');
-const consumer = await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-consumer-'));
-const siteConsumer = await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-site-consumer-'));
+const consumer = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-consumer-')));
+const siteConsumer = await fs.realpath(
+  await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-site-consumer-'))
+);
 const readJson = async file => JSON.parse(await fs.readFile(file, 'utf8'));
 const run = (args, cwd = consumer) => {
   try {
