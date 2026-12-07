@@ -1,3 +1,4 @@
+import { verifySidebarPlugin } from './sidebar-smoke.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -317,3 +318,5 @@ for (const sitemap of ['excluded', 'disabled']) {
 console.log(
   'Packed provider policies, sidebar extensions, CLI plugin failures, scoped snapshots and independent route selection passed'
 );
+
+await verifySidebarPlugin(cli);
