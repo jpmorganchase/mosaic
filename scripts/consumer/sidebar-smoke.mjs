@@ -161,7 +161,7 @@ export async function verifySidebarPlugin(cli) {
       ['salt/sidebar.json']
     );
     for (const [file, meta] of inputs) {
-      const parsed = parseFrontmatter(await fs.readFile(`${snapshot}/salt/${file}`));
+      const parsed = parseFrontmatter(await fs.readFile(`${snapshot}/salt/${file.toLowerCase()}`));
       assert.equal(parsed.data.title, meta.title);
       assert.equal(parsed.content, `# Body ${file}\n`);
       assert.deepEqual(parsed.data.sidebarData, menu);
@@ -180,6 +180,10 @@ export async function verifySidebarPlugin(cli) {
         assert.equal(parsed.data.navigation.next.route, '/salt/components/button/index');
       if (file === 'components/button/index.mdx')
         assert.equal(parsed.data.navigation.prev.route, '/salt/about/index');
+      if (file === 'components/button/Alpha10.mdx')
+        assert.equal(parsed.data.navigation.next.group, 'nested');
+      if (file === 'components/deep/nested/page.mdx')
+        assert.equal(parsed.data.navigation.prev.group, 'Button');
       if (file === 'components/button/usage.mdx') assert.equal(parsed.data.navigation, undefined);
     }
     const shared = JSON.parse(
