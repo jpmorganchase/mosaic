@@ -92,6 +92,14 @@ describe('configuration transport', () => {
     expect(decodeConfig(encodeConfig(effective, baseline), baseline)).toEqual(effective);
   });
 
+  test('compares UTF-8 bytes when removed keys contain non-ASCII text', () => {
+    const config = { retained: 'a'.repeat(120) };
+    const base = { id: 'b', config: { ...config, ['界'.repeat(40)]: 'removed' } };
+    const packet = encodeConfig(config, base);
+    expect(packet.kind).toBe('full');
+    expect(decodeConfig(packet, base)).toEqual(config);
+  });
+
   test('preserves own prototype-like keys without changing prototypes', () => {
     const config = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"name":"safe"}}');
     const base = { id: 'base', config: { ...shared, ...config } };

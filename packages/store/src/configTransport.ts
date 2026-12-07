@@ -88,7 +88,11 @@ export function encodeConfig(
     replacements,
     removedKeys: Object.keys(baseline.config).filter(key => !owns(config, key))
   };
-  return JSON.stringify(delta).length < JSON.stringify(full).length ? delta : full;
+  const utf8 = new TextEncoder();
+  return utf8.encode(JSON.stringify(delta)).byteLength <
+    utf8.encode(JSON.stringify(full)).byteLength
+    ? delta
+    : full;
 }
 
 export function decodeConfig(
