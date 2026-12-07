@@ -106,11 +106,26 @@ test.each([
 
     // The reference site's inline script has already selected the root class.
     document.documentElement.classList.add(`salt-density-${density}`);
+    // Observe the real root mutations during hydration, not only its final
+    // class: a transient desktop -> touch -> desktop swap can shift the page.
+    const hydrationClasses: string[] = [];
+    const observer = new MutationObserver(records => {
+      hydrationClasses.push(...records.map(record => record.oldValue ?? ''));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+      attributeOldValue: true
+    });
     const onRecoverableError = vi.fn();
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     await act(async () => {
       root = hydrateRoot(container!, app, { onRecoverableError });
     });
+    observer.disconnect();
+    if (density === 'low') {
+      expect(hydrationClasses.some(classes => classes.includes('salt-density-touch'))).toBe(false);
+    }
     expect(document.documentElement).toHaveAttribute('data-mode', 'dark');
     expect(onRecoverableError).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
