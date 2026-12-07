@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { verifyRouteExistence } from './routes-smoke.mjs';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
@@ -17,6 +18,7 @@ import {
 } from '@jpmorganchase/mosaic-site-middleware/live-reload/bus';
 import {
   generateMosaicStaticParams,
+  hasMosaicRoute,
   loadSnapshotRoutes,
   parseSnapshotRoutes
 } from '@jpmorganchase/mosaic-site-middleware/routes';
@@ -306,6 +308,11 @@ for (const sitemap of ['excluded', 'disabled']) {
   assert.ok(params.every(route => route.namespace === 'salt'));
   if (sitemap === 'disabled') await assert.rejects(fs.access(`${snapshotDir}/sitemap.xml`));
   else assert.ok(!(await fs.readFile(`${snapshotDir}/sitemap.xml`, 'utf8')).includes('<loc>'));
+  const routeOptions = { mode: 'snapshot-file', snapshotDir, pageExtensions: ['.mdx'] };
+  assert.equal(await hasMosaicRoute('/salt', routeOptions), false);
+  assert.equal(await hasMosaicRoute('/salt/index', routeOptions), true);
+  assert.equal(await hasMosaicRoute('/salt/', routeOptions), false);
+  assert.equal(await hasMosaicRoute('/missing', routeOptions), false);
   const manifest = await loadSnapshotRoutes(snapshotDir);
   assert.throws(() => parseSnapshotRoutes({ ...manifest, version: 2 }), /Regenerate the snapshot/);
   await fs.writeFile(
@@ -317,3 +324,5 @@ for (const sitemap of ['excluded', 'disabled']) {
 console.log(
   'Packed provider policies, sidebar extensions, CLI plugin failures, scoped snapshots and independent route selection passed'
 );
+
+await verifyRouteExistence(cli);

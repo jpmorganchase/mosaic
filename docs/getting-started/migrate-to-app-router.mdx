@@ -336,6 +336,7 @@ These haven't changed: `MOSAIC_MODE` (apart from the removed `snapshot-s3` value
 - **Security headers:** the reference `next.config.js` sends `Content-Security-Policy: frame-ancestors 'self'; object-src 'none'; base-uri 'self'`, `X-Frame-Options`, `X-Content-Type-Options` and `Referrer-Policy`, and turns off `X-Powered-By`. Copy them into your config. A static export ignores `next.config.js` headers, so set them in your hosting layer instead. If other sites embed your pages, add their origins to `frame-ancestors`.
 - **Snapshots:** rebuild your snapshots with the new `mosaic build`.
 - **Prerender routes:** regenerate snapshots to include `mosaic-routes.json`. Use `generateMosaicStaticParams({ pageExtensions: ['.mdx'] })` from `@jpmorganchase/mosaic-site-middleware/routes` instead of deriving static params from `loadSitemap()`. Keep the required catch-all/root-page split; the helper returns both forms. Sitemap exclusions now affect SEO only. See [snapshot route inventory](../configure/modes/snapshot-file#route-inventory-and-prerendering) for selection, empty-host and legacy-snapshot behavior.
+- **Route existence:** use `hasMosaicRoute` from `@jpmorganchase/mosaic-site-middleware/routes` for snapshot/static or active checks without reading page content. See [route existence](../configure/route-existence) for normalization, artifact errors and the pinned Next 404/proxy reproduction limits.
 
 ## Checklist
 

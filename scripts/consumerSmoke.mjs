@@ -16,8 +16,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // https://github.com/vercel/next.js/issues/99631
 const nextTypeScriptVersion = '6.0.3';
 const yarn = path.join(root, '.yarn/releases/yarn-4.10.3.cjs');
-const consumer = await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-consumer-'));
-const siteConsumer = await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-site-consumer-'));
+const consumer = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-consumer-')));
+const siteConsumer = await fs.realpath(
+  await fs.mkdtemp(path.join(os.tmpdir(), 'mosaic-site-consumer-'))
+);
 const readJson = async file => JSON.parse(await fs.readFile(file, 'utf8'));
 const run = (args, cwd = consumer) => {
   try {
@@ -187,10 +189,10 @@ try {
   console.log('Standalone packed site lint passed and detected a deliberate TypeScript error');
   await verifyAuthConsumers({ consumer, siteConsumer, root, run });
   // Only remove the isolated directory created by this invocation.
-  assert.equal(path.dirname(consumer), path.resolve(os.tmpdir()));
+  assert.equal(path.dirname(consumer), await fs.realpath(os.tmpdir()));
   assert.ok(path.basename(consumer).startsWith('mosaic-consumer-'));
   await fs.rm(consumer, { recursive: true, force: true });
-  assert.equal(path.dirname(siteConsumer), path.resolve(os.tmpdir()));
+  assert.equal(path.dirname(siteConsumer), await fs.realpath(os.tmpdir()));
   assert.ok(path.basename(siteConsumer).startsWith('mosaic-site-consumer-'));
   await fs.rm(siteConsumer, { recursive: true, force: true });
 } catch (error) {

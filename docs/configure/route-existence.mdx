@@ -1,0 +1,67 @@
+---
+title: Route existence
+layout: DetailTechnical
+sidebar:
+  priority: 8
+---
+
+# {meta.title}
+
+Use `hasMosaicRoute` to check whether Mosaic content is routable without reading or compiling its page body. Import the supported, server-only entry point:
+
+```ts
+import { hasMosaicRoute } from '@jpmorganchase/mosaic-site-middleware/routes';
+
+const exists = await hasMosaicRoute('/docs/start', {
+  mode: 'snapshot-file',
+  pageExtensions: ['.mdx']
+});
+```
+
+`pageExtensions` states which backing files your host renders. An optional `include(route)` applies additional host routing policy. A routable JSON file does not count for a host that only renders `.mdx`. Host-owned application routes, authorization and valid MDX syntax are outside this check.
+
+## Snapshot and static hosts
+
+Snapshot mode uses `mosaic-routes.json`, independently of `SiteMapPlugin` and its SEO exclusions. It works during static builds and at request time. An optional `snapshotDir` selects a specific root; otherwise the existing snapshot-directory configuration is used.
+
+The inventory must have a valid completion identity matching `mosaic-snapshot.json`. A missing page returns `false`. Missing, invalid or mismatched artifacts reject with an error, so deployment failures are not silently converted into page misses. Rebuild legacy snapshots that do not contain the inventory. Changing the completion identity selects the new generation even when the root directory is reused.
+
+The root `/` counts only when the inventory contains a renderable root index. Your host still decides whether its own home page should be checked against Mosaic.
+
+## Active hosts
+
+```ts
+const exists = await hasMosaicRoute('/docs/start', {
+  mode: 'active',
+  contentUrl: process.env.MOSAIC_ACTIVE_MODE_URL,
+  pageExtensions: ['.mdx']
+});
+```
+
+Active mode requires `contentUrl` and a current Mosaic CLI server. The helper reads its fresh `mosaic-routes.json` metadata with `cache: 'no-store'`; it does not fall back to a local snapshot or SEO sitemap. The response is `{ version: 1, routes: [...] }`, without a snapshot completion identity because live content is mutable.
+
+The CLI enumerates filesystem metadata using the same route rules as snapshot builds, including its configured `pageExtensions`, `ignorePages` and namespace `--scope`. Page-read hooks and MDX compilation are not invoked. Updates and stopped sources are reflected in subsequent requests. Missing endpoints, HTTP failures or invalid inventory reject instead of returning `false`.
+
+Costs scale with the inventory size. Snapshot parsing is generation-cached; active lookups fetch and validate a complete fresh inventory, and the server enumerates its metadata for each request.
+
+An existence check is point-in-time; the page loader still handles content changes before rendering.
+
+## Pathnames, indexes and aliases
+
+Pass a pathname, not an origin, query string or hash. For example, use `request.nextUrl.pathname` in a Next host.
+
+- `/docs/` normalizes to `/docs`. `/docs/index` is checked separately against the inventory.
+- Folder indexes and aliases come from actual reachable filesystem entries; frontmatter `route` values alone do not create them. `/docs/index` can exist while `/docs` is absent when there is no extensionless index alias.
+- Encoded segments are decoded once and re-encoded canonically. Literal percent signs remain distinct: a filename containing `%20` needs `%2520` in its URL.
+- Unicode and spaces normalize consistently. Traversal, encoded path separators, malformed escapes and empty internal segments return `false`.
+- Custom extensions are not stripped or inferred. Only URLs actually present in the inventory count.
+
+Do not turn every rejected lookup into a 404: preserve your application's handling of producer and deployment errors.
+
+## Next.js 404 rendering and host proxies
+
+A route-existence check does not choose how Next renders missing content. A minimal Next **16.4.6** fixture reproduced the behavior behind [Salt's host-specific proxy](https://github.com/jpmorganchase/salt-ds/blob/main/site/src/proxy.ts): a matched catch-all calling `notFound()` returned status 404, but its body had no visible server-rendered 404 element with JavaScript disabled. Hydration rendered that element.
+
+Salt's rewrite to `/_not-found` produced visible server-rendered 404 content in development and production when no single-segment page matched that destination. With a `[namespace]/page.tsx` route, the rewrite worked in production but still produced an empty server-rendered body in development. Existing-page controls remained visible with status 200.
+
+These are framework-routing fixtures, not a guarantee for every host's layout, authentication or content loader. Because the reference Mosaic host includes a single-segment route, there is no universal proxy helper exported here. Keep any rewrite policy local to the host and verify its actual route structure in development and production, including server-rendered content without JavaScript. `hasMosaicRoute` can replace content-loading existence checks within that host policy.
