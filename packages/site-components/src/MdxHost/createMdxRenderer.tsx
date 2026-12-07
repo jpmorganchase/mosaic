@@ -47,6 +47,7 @@
  * supplying the default `helpers` / `recipes` / `hooks` /  `meta`
  * surface before host and server scope override.
  */
+import { useTransportConfig } from '@jpmorganchase/mosaic-store/frame';
 import { MDXClient } from 'next-mdx-remote-client';
 import { Suspense, type ReactNode } from 'react';
 import type { MDXComponents } from 'next-mdx-remote-client';
@@ -84,6 +85,12 @@ export interface CreateMdxRendererOptions {
 
 export interface MdxRendererProps {
   source: SerializedMdxResult;
+  /**
+   * Named authored-config packet used when the server removed sharedConfig
+   * from frontmatter and its identical scope.meta object. Hosts must omit this
+   * key for independently authored scope.meta values.
+   */
+  sharedConfigKey?: string;
 }
 
 export function createMdxRenderer(
@@ -99,7 +106,8 @@ export function createMdxRenderer(
     ...hostComponents
   } as unknown as MDXComponents;
 
-  function MdxRenderer({ source }: MdxRendererProps) {
+  function MdxRenderer({ source, sharedConfigKey }: MdxRendererProps) {
+    const authoredConfig = useTransportConfig(sharedConfigKey);
     if ('error' in source && source.error) {
       // Re-throw so the nearest `error.tsx` catches it with full
       // context (including the `line` / `column` / `place` metadata
@@ -111,7 +119,21 @@ export function createMdxRenderer(
     // Server scope wins on key collisions: the page's `meta` (auto-
     // injected by `serializeMdxForClient`) and any caller-passed
     // `options.scope` represent the most specific intent.
-    const serverScope = (source.scope ?? {}) as Record<string, unknown>;
+    const originalServerScope = (source.scope ?? {}) as Record<string, unknown>;
+    const frontmatter =
+      sharedConfigKey === undefined
+        ? source.frontmatter
+        : { ...source.frontmatter, sharedConfig: authoredConfig };
+    const serverScope =
+      sharedConfigKey === undefined
+        ? originalServerScope
+        : {
+            ...originalServerScope,
+            meta: {
+              ...(originalServerScope.meta as Record<string, unknown> | undefined),
+              sharedConfig: authoredConfig
+            }
+          };
     const defaultClientScope = createMDXScope(
       (serverScope.meta as Record<string, unknown> | undefined) ?? {}
     );
@@ -124,7 +146,7 @@ export function createMdxRenderer(
     const content = (
       <MDXClient
         compiledSource={compiledSource}
-        frontmatter={source.frontmatter}
+        frontmatter={frontmatter}
         scope={scope}
         components={mergedComponents}
       />

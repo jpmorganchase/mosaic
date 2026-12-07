@@ -30,6 +30,12 @@
       "import": "./dist/theme-preference.js",
       "node": "./dist/theme-preference.js",
       "default": "./dist/theme-preference.js"
+    },
+    "./config-transport": {
+      "types": "./dist/configTransport.d.ts",
+      "import": "./dist/configTransport.js",
+      "node": "./dist/configTransport.js",
+      "default": "./dist/configTransport.js"
     }
   },
   "files": [

@@ -8,7 +8,11 @@ import { BaseUrlProvider } from '@jpmorganchase/mosaic-site-components/BaseUrlPr
 import { Image } from '@jpmorganchase/mosaic-site-components/Image/index';
 import { Link } from '@jpmorganchase/mosaic-site-components/Link';
 import { StoreProvider, useMosaicStore, type SiteState } from '@jpmorganchase/mosaic-store';
-import { PersistentFrame, type NamespaceFrameData } from '@jpmorganchase/mosaic-store/frame';
+import {
+  PersistentFrame,
+  useTransportConfig,
+  type NamespaceFrameData
+} from '@jpmorganchase/mosaic-store/frame';
 
 import { LayoutHeader } from './Frame';
 import { LayoutProvider, type LayoutProviderProps } from './LayoutProvider';
@@ -68,6 +72,7 @@ export function NamespaceFrame({
 export type StoreShellProps = Renderers &
   Pick<LayoutProviderProps, 'layoutComponents' | 'LayoutProps' | 'defaultLayout'> & {
     storeProps: Partial<SiteState>;
+    sharedConfigKey?: string;
     isEditing?: boolean;
     children: ReactNode;
   };
@@ -75,6 +80,7 @@ export type StoreShellProps = Renderers &
 /** Per-page store and layout composition, reseeded before paint on refresh. */
 export function StoreShell({
   storeProps,
+  sharedConfigKey,
   isEditing = false,
   imageComponent,
   linkComponent,
@@ -82,7 +88,15 @@ export function StoreShell({
   children,
   ...layoutProps
 }: StoreShellProps) {
-  const store = useMosaicStore(storeProps);
+  const transported = useTransportConfig(sharedConfigKey);
+  const store = useMosaicStore(
+    sharedConfigKey === undefined
+      ? storeProps
+      : {
+          ...storeProps,
+          sharedConfig: transported as SiteState['sharedConfig']
+        }
+  );
   return (
     <StoreProvider value={store}>
       <HostRenderers imageComponent={imageComponent} linkComponent={linkComponent}>

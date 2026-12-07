@@ -1,10 +1,13 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { decodeConfig } from '@jpmorganchase/mosaic-store/config-transport';
 
 const loaders = vi.hoisted(() => ({
   getMdxRaw: vi.fn(),
   getSharedConfig: vi.fn(),
+  getFrameConfigBaseline: vi.fn(),
+  serializeMdxForClient: vi.fn(),
   getMdxRawSource: vi.fn(),
   loadSitemap: vi.fn(),
   generateMosaicStaticParams: vi.fn(),
@@ -18,8 +21,7 @@ vi.mock('../../../../../../site-middleware/src/cachedLoaders.js', () => loaders)
 vi.mock('../../../../../../site-middleware/src/newPageSources.js', () => newPageSources);
 vi.mock('@jpmorganchase/mosaic-site-middleware', async () => ({
   ...loaders,
-  ...(await vi.importActual('../../../../../../site-middleware/src/resolveContent.js')),
-  serializeMdxForClient: async () => ({ compiledSource: '', frontmatter: {} })
+  ...(await vi.importActual('../../../../../../site-middleware/src/resolveContent.js'))
 }));
 vi.mock('@jpmorganchase/mosaic-site-middleware/metadata', () =>
   vi.importActual('../../../../../../site-middleware/src/metadata.js')
@@ -84,6 +86,8 @@ beforeEach(() => {
   editor.enabled = false;
   editor.signedIn = true;
   vi.stubEnv('NODE_ENV', 'production');
+  loaders.getFrameConfigBaseline.mockResolvedValue(undefined);
+  loaders.serializeMdxForClient.mockResolvedValue({ compiledSource: '', frontmatter: {} });
   loaders.getSharedConfig.mockResolvedValue({
     header: { homeLink: './index', logo: './logo.svg' }
   });
@@ -98,6 +102,75 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe('page configuration transport', () => {
+  test.each([false, true])(
+    'preserves authored configuration and custom meta=%s',
+    async customMeta => {
+      vi.stubEnv('MOSAIC_MODE', 'active');
+      loaders.resolveMosaicMode.mockReturnValue({ mode: 'active', contentUrl: 'http://content' });
+      const sidebar = {
+        helpLinks: Array.from({ length: 100 }, (_, n) => ({
+          label: `Item ${n}`,
+          href: `/docs/${n}`
+        }))
+      };
+      const baseline = {
+        id: 'baseline',
+        config: { sidebar, header: { title: 'Frame' }, sourceCapabilities: { writable: true } }
+      };
+      const folder = { ...baseline.config, sourceCapabilities: { writable: false } };
+      const authored = {
+        sidebar,
+        header: { title: 'Page' },
+        sourceCapabilities: { writable: true }
+      };
+      const frontmatter = Object.freeze({ title: 'Authored', sharedConfig: authored });
+      const meta = customMeta ? { title: 'Explicit meta' } : frontmatter;
+      const source = Object.freeze({
+        compiledSource: '',
+        frontmatter,
+        scope: Object.freeze({ meta })
+      });
+      loaders.getMdxRaw.mockResolvedValue({
+        kind: 'mdx',
+        raw: '# Page',
+        frontmatter: { ...frontmatter, fullPath: '/docs/guide.mdx', route: '/docs/guide' }
+      });
+      loaders.getSharedConfig.mockResolvedValue(folder);
+      loaders.getFrameConfigBaseline.mockResolvedValue(baseline);
+      loaders.serializeMdxForClient.mockResolvedValue(source);
+      const { default: Page } = await import('../page');
+      const page = await Page(request('short', ['alias']));
+      expect(loaders.getFrameConfigBaseline).toHaveBeenCalledWith(
+        '/short/index',
+        'active',
+        'http://content'
+      );
+      const { packets, children: shell } = page.props;
+      expect(decodeConfig(packets.resolved, baseline)).toEqual({
+        ...folder,
+        header: authored.header
+      });
+      expect(packets.resolved.replacements.sourceCapabilities).toEqual({ writable: false });
+      expect(shell.props.storeProps).not.toHaveProperty('sharedConfig');
+      expect(shell.props.sharedConfigKey).toBe('resolved');
+      const body = shell.props.children.at(-1);
+      if (customMeta) {
+        expect(packets).not.toHaveProperty('authored');
+        expect(body.props.source).toBe(source);
+        expect(body.props.sharedConfigKey).toBeUndefined();
+      } else {
+        expect(decodeConfig(packets.authored, baseline)).toEqual(authored);
+        expect(body.props.source.frontmatter).not.toHaveProperty('sharedConfig');
+        expect(body.props.source.scope.meta).toBe(body.props.source.frontmatter);
+        expect(body.props.sharedConfigKey).toBe('authored');
+      }
+      expect(frontmatter.sharedConfig).toBe(authored);
+      expect(source.scope.meta).toBe(meta);
+    }
+  );
 });
 
 describe.each(['active', 'snapshot-file'] as const)('document routing in %s mode', mode => {

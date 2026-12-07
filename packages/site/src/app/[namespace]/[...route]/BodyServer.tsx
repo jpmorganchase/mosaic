@@ -33,11 +33,19 @@ interface BodyServerProps {
   raw?: string;
   /** Already-compiled `raw`, when the caller compiled it itself. */
   source?: SerializeResult;
+  /** Named authored-config packet, stripped from frontmatter and scope.meta. */
+  sharedConfigKey?: string;
   /** Already-rendered content for non-MDX (JSON) responses. */
   content?: React.ReactNode;
 }
 
-export async function BodyServer({ type, raw, source: precompiled, content }: BodyServerProps) {
+export async function BodyServer({
+  type,
+  raw,
+  source: precompiled,
+  sharedConfigKey,
+  content
+}: BodyServerProps) {
   if (type === 'mdx') {
     if (!raw && !precompiled) {
       throw new Error('BodyServer: `raw` MDX text is required when type === "mdx".');
@@ -45,7 +53,7 @@ export async function BodyServer({ type, raw, source: precompiled, content }: Bo
     const source = precompiled ?? (await serializeMdxForClient(raw as string));
     return (
       <div className="wrapper">
-        <MdxRenderer source={source} />
+        <MdxRenderer source={source} sharedConfigKey={sharedConfigKey} />
       </div>
     );
   }

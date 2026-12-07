@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 import { verifyAuthConsumers } from './consumerAuth.mjs';
+import { verifyConfigPayloadConsumer } from './configPayloadSmoke.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // Next 16.3+ currently publishes DOM types only available in TypeScript 6.
@@ -170,6 +171,13 @@ try {
     path.join(siteConsumer, 'package.json'),
     JSON.stringify(siteManifest, null, 2)
   );
+  // This isolated consumer deliberately uses TS 6 for Next's published DOM
+  // declarations; the template still supports TS 5.9. Silence only TS 6's
+  // baseUrl deprecation diagnostic, without skipping type checking.
+  const siteTsconfigPath = path.join(siteConsumer, 'tsconfig.json');
+  const siteTsconfig = await readJson(siteTsconfigPath);
+  siteTsconfig.compilerOptions.ignoreDeprecations = '6.0';
+  await fs.writeFile(siteTsconfigPath, JSON.stringify(siteTsconfig, null, 2));
   await fs.copyFile(path.join(consumer, '.yarnrc.yml'), path.join(siteConsumer, '.yarnrc.yml'));
   await fs.cp(path.join(root, '.yarn/cache'), path.join(siteConsumer, '.yarn/cache'), {
     recursive: true
@@ -184,8 +192,10 @@ try {
     'export const value = 1;\nconst unusedValue = 2;\n'
   );
   assert.throws(() => run([yarn, 'lint'], siteConsumer), /@typescript-eslint\/no-unused-vars/);
+  await fs.rm(path.join(siteConsumer, 'src', 'lint-regression.ts'));
   console.log('Standalone packed site lint passed and detected a deliberate TypeScript error');
   await verifyAuthConsumers({ consumer, siteConsumer, root, run });
+  await verifyConfigPayloadConsumer({ siteConsumer });
   // Only remove the isolated directory created by this invocation.
   assert.equal(path.dirname(consumer), path.resolve(os.tmpdir()));
   assert.ok(path.basename(consumer).startsWith('mosaic-consumer-'));
