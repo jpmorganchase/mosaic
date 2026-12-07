@@ -6,6 +6,8 @@ import { serialize } from 'next-mdx-remote-client/serialize';
 import type { SerializedMdxResult } from '@jpmorganchase/mosaic-types';
 import { describe, expect, test, vi } from 'vitest';
 
+import { ConfigTransportBoundary } from '@jpmorganchase/mosaic-store/frame';
+
 import { createMdxRenderer } from '../createMdxRenderer';
 import { Tag } from '../../../../components/src/Tag';
 import { withAnchorHeading } from '../../../../components/src/Markdown/AnchorHeading';
@@ -32,6 +34,55 @@ async function hydrate(app: React.ReactNode, check: (container: HTMLDivElement) 
 }
 
 describe('createMdxRenderer', () => {
+  test('restores authored config for MDX without substituting resolved config or mutating source', async () => {
+    const Renderer = createMdxRenderer();
+    const compiled = await compile(
+      '{JSON.stringify(meta.sharedConfig)} | {JSON.stringify(frontmatter.sharedConfig)}',
+      { meta: { title: 'Authored title' }, greeting: 'server' }
+    );
+    if ('error' in compiled && compiled.error) throw compiled.error;
+    const source = {
+      ...compiled,
+      frontmatter: Object.freeze({ title: 'Authored title' }),
+      scope: Object.freeze({ ...compiled.scope, meta: Object.freeze({ title: 'Authored title' }) })
+    };
+    Object.freeze(source);
+    const authored = Object.freeze({ navigation: null, sourceCapabilities: { copy: false } });
+    render(
+      <ConfigTransportBoundary
+        packets={{
+          authored: { kind: 'full', config: authored },
+          resolved: {
+            kind: 'full',
+            config: { navigation: { title: 'Default' }, sourceCapabilities: { copy: true } }
+          }
+        }}
+      >
+        <Renderer source={source} sharedConfigKey="authored" />
+      </ConfigTransportBoundary>
+    );
+    expect(
+      screen.getByText(`${JSON.stringify(authored)} | ${JSON.stringify(authored)}`)
+    ).toBeInTheDocument();
+    expect(source.frontmatter).not.toHaveProperty('sharedConfig');
+    expect(source.scope.meta).not.toHaveProperty('sharedConfig');
+    expect(authored.navigation).toBeNull();
+  });
+
+  test('keeps explicit unrelated server meta and authored frontmatter without a transport key', async () => {
+    const Renderer = createMdxRenderer({ scope: { meta: { title: 'Host' } } });
+    const compiled = await compile(
+      '{meta.title}: {JSON.stringify(meta.sharedConfig)} | {JSON.stringify(frontmatter.sharedConfig)}',
+      {
+        meta: { title: 'Explicit', sharedConfig: { explicit: true } }
+      }
+    );
+    if ('error' in compiled && compiled.error) throw compiled.error;
+    const source = { ...compiled, frontmatter: { sharedConfig: { authored: null } } };
+    render(<Renderer source={source} />);
+    expect(screen.getByText('Explicit: {"explicit":true} | {"authored":null}')).toBeInTheDocument();
+  });
+
   test('keeps normal hydration and existing scope precedence', async () => {
     const Renderer = createMdxRenderer({
       scope: { greeting: 'host greeting', meta: { title: 'host title' } },

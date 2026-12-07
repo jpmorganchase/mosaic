@@ -19,6 +19,7 @@
 import { getSharedConfig, resolveMosaicMode } from '@jpmorganchase/mosaic-site-middleware';
 
 import { withCapabilityBypass } from '../../lib/capabilities';
+import { loadFrameConfigBaseline } from '../../lib/frameConfig';
 import { NamespaceFrame } from './NamespaceFrame';
 
 export default async function NamespaceLayout({
@@ -32,17 +33,18 @@ export default async function NamespaceLayout({
   const { mode, contentUrl } = resolveMosaicMode();
   // `getSharedConfig` reads the config of a page's folder, so ask for a
   // page directly in the namespace folder.
-  const sharedConfig = await getSharedConfig(
-    `/${encodeURIComponent(namespace)}/index`,
-    mode,
-    contentUrl
-  ).catch(() => undefined);
+  const framePath = `/${encodeURIComponent(namespace)}/index`;
+  const configBaseline = await loadFrameConfigBaseline(framePath, mode, contentUrl);
+  const sharedConfig =
+    configBaseline?.config ??
+    (await getSharedConfig(framePath, mode, contentUrl).catch(() => undefined));
 
   return (
     <NamespaceFrame
       data={{
         route: `/${namespace}/index`,
-        sharedConfig: withCapabilityBypass(sharedConfig)
+        sharedConfig: withCapabilityBypass(sharedConfig),
+        configBaseline
       }}
     >
       {children}

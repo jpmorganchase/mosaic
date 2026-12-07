@@ -440,6 +440,39 @@ restore the latest namespace fallback. It is harmless outside a frame. Frame
 fallbacks and page seeds have different lifetimes; do not reseed the persistent
 frame with fallback data on each render.
 
+#### Shared configuration transport
+
+The reference server host identifies an immutable frame configuration with
+`getFrameConfigBaseline(framePath, mode, contentUrl)` from
+`@jpmorganchase/mosaic-site-middleware`. Layout and page use the same
+request-memoized lookup. Its opaque ID includes the frame, content origin,
+configuration and, for snapshots, generation; it does not expose filesystem paths.
+An alias still resolves its own backing source and capabilities independently.
+
+Custom hosts can opt in with `encodeConfig` from the pure
+`@jpmorganchase/mosaic-store/config-transport` entry point. Supply the baseline
+as `NamespaceFrame`'s `data.configBaseline`, then wrap the page in
+`ConfigTransportBoundary` from `@jpmorganchase/mosaic-store/frame`. Its named
+`packets` are available through `useTransportConfig(name)` or the optional
+`sharedConfigKey` prop on `StoreShell` and `FrameSync`. Packets replace or remove
+whole top-level values; they do not deep-merge arrays or nested overrides. Always
+send the resolved page's `sourceCapabilities` explicitly with
+`encodeConfig(config, baseline, { alwaysSendKeys: ['sourceCapabilities'] })`.
+
+The boundary refuses mismatched IDs, hides its page consumers and clears frame
+writability. The reference host attempts one `router.refresh()` for that mismatch
+and provides a reload link if recovery cannot finish. The immutable baseline
+follows refreshed layout props, not the mutable header store. Missing/error pages
+can restore fallback chrome without restoring its old write capabilities.
+
+MDX's authored `frontmatter.sharedConfig` can differ from resolved page state.
+The reference host encodes it separately and clones compiled output before
+adapting it. `MdxRenderer`'s optional `sharedConfigKey` restores that authored
+value; use it only when `scope.meta` aliases the frontmatter. Explicit custom
+scopes retain their original transport. Existing full-config host APIs continue
+to work. Development, edit/create, static exports, unidentified snapshots and
+unsupported baseline values retain the full-config path.
+
 Hosts supplying their own composition can use `useMosaicStore(seed)` and
 `StoreProvider` directly. The hook creates one store per instance, keeps its
 identity across renders, and replaces page data before paint when the seed object

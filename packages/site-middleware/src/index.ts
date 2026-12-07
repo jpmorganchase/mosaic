@@ -28,3 +28,5 @@ export * from './searchHandler.js';
 // `llms.txt` and `llms-full.txt`, written by `LlmsTxtPlugin`.
 export * from './llmsHandler.js';
 export * from './newPageHandler.js';
+
+export { getFrameConfigBaseline } from './frameConfigBaseline.js';

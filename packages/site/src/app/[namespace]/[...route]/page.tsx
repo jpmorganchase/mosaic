@@ -42,6 +42,11 @@ import { notFound, redirect } from 'next/navigation';
 import { connection } from 'next/server';
 import type { MosaicMode } from '@jpmorganchase/mosaic-types';
 import {
+  encodeConfig,
+  type ConfigPacket,
+  type ConfigRecord
+} from '@jpmorganchase/mosaic-store/config-transport';
+import {
   getMdxRawSource,
   getNewPageSharedConfig,
   resolveMosaicMode,
@@ -50,9 +55,11 @@ import {
 
 import { auth, AUTH_ENABLED, isAuthorizedEditor } from '../../../auth';
 import { withCapabilityBypass } from '../../../lib/capabilities';
+import { loadFrameConfigBaseline } from '../../../lib/frameConfig';
 import { AUTHORING_URL, authoringHref } from '../../../lib/authoring';
 import { StoreShell } from '../../providers';
 import { FrameSync } from '../NamespaceFrame';
+import { PageConfigBoundary } from '../PageConfigBoundary';
 import {
   DYNAMIC_PROBE_NAMESPACE,
   loadStaticRouteParams,
@@ -459,6 +466,51 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
     }
   }
 
+  // Content identity belongs to the layout's actual baseline, not to the
+  // backing source inferred from a URL segment. The resolved page config
+  // remains authoritative, including its current source capabilities.
+  const configBaseline =
+    !editing && !creating && sharedConfig
+      ? await loadFrameConfigBaseline(`/${pathname.split('/')[1]}/index`, mode, contentUrl)
+      : undefined;
+  const packets: Record<string, ConfigPacket> | undefined =
+    configBaseline && sharedConfig
+      ? {
+          resolved: encodeConfig(sharedConfig as ConfigRecord, configBaseline, {
+            alwaysSendKeys: ['sourceCapabilities']
+          })
+        }
+      : undefined;
+  let renderedSource = compiledSource;
+  let authoredConfigKey: string | undefined;
+  // Compiled MDX carries authored values, which may differ from the final
+  // store config. Adapt only the standard aliased meta contract and clone
+  // the cached result; explicit custom scopes retain their original payload.
+  const authoredConfig = compiledFrontmatter?.sharedConfig;
+  if (
+    packets &&
+    compiledSource &&
+    compiledFrontmatter &&
+    typeof authoredConfig === 'object' &&
+    authoredConfig !== null &&
+    !Array.isArray(authoredConfig) &&
+    (Object.getPrototypeOf(authoredConfig) === Object.prototype ||
+      Object.getPrototypeOf(authoredConfig) === null) &&
+    compiledSource.scope?.meta === compiledFrontmatter
+  ) {
+    packets.authored = encodeConfig(authoredConfig as ConfigRecord, configBaseline);
+    const frontmatter = { ...compiledFrontmatter };
+    delete frontmatter.sharedConfig;
+    renderedSource = {
+      ...compiledSource,
+      frontmatter,
+      scope: { ...compiledSource.scope, meta: frontmatter }
+    };
+    authoredConfigKey = 'authored';
+  }
+  const transportedStoreProps = { ...storeProps };
+  if (packets) delete transportedStoreProps.sharedConfig;
+
   // Intentionally no nested `<Suspense>` and no sibling `loading.tsx`
   // at the route segment for the VIEW branch. When a `<Link>`-driven
   // navigation enters a React transition (the default) *and* there is
@@ -474,8 +526,12 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
   // Suspense handling for dynamic components keeps the previous UI on
   // screen until the chunk arrives, then swaps in `<EditorBody>` —
   // same no-flash behaviour as VIEW.
-  return (
-    <StoreShell storeProps={storeProps} isEditing={editing || creating}>
+  const page = (
+    <StoreShell
+      storeProps={transportedStoreProps}
+      sharedConfigKey={packets ? 'resolved' : undefined}
+      isEditing={editing || creating}
+    >
       {/*
         URL canonicaliser. Mounted when the browser URL is the folder
         shorthand of the page's canonical route (e.g.
@@ -494,7 +550,8 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
           content route, even when this request uses a short URL or alias. */}
       <FrameSync
         route={storeProps.route}
-        sharedConfig={sharedConfig}
+        sharedConfig={packets ? undefined : sharedConfig}
+        sharedConfigKey={packets ? 'resolved' : undefined}
         isEditing={editing || creating}
       />
       <RouteMetadata />
@@ -508,8 +565,20 @@ export default async function RoutePage({ params, searchParams }: PageProps) {
           route={resolvedPathname}
         />
       ) : (
-        <BodyServer type="mdx" raw={raw} source={compiledSource} />
+        <BodyServer
+          type="mdx"
+          raw={raw}
+          source={renderedSource}
+          sharedConfigKey={authoredConfigKey}
+        />
       )}
     </StoreShell>
+  );
+  return packets ? (
+    <PageConfigBoundary packets={packets} pathname={pathname}>
+      {page}
+    </PageConfigBoundary>
+  ) : (
+    page
   );
 }
