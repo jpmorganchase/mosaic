@@ -1,6 +1,11 @@
 import { useColorMode } from '@jpmorganchase/mosaic-store';
 import { ssrClassName } from '@jpmorganchase/mosaic-theme';
-import { type Density, SaltProviderNext } from '@salt-ds/core';
+import {
+  type Density,
+  SaltProviderNext,
+  useBreakpoint,
+  useIsomorphicLayoutEffect
+} from '@salt-ds/core';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useState } from 'react';
 import { useIsMobileView } from './useIsMobileView';
 
@@ -23,12 +28,16 @@ const useHasHydrated = () => {
 /** This has to be within a SaltProvider to get correct breakpoint, not the same level as SaltProvider */
 function DensitySetter({ setDensity }: { setDensity: Dispatch<SetStateAction<Density>> }) {
   const isMobileOrTablet = useIsMobileView();
+  const { breakpoint } = useBreakpoint();
 
   const density = isMobileOrTablet ? 'touch' : 'low';
 
-  useEffect(() => {
-    setDensity(density);
-  }, [density, setDensity]);
+  useIsomorphicLayoutEffect(() => {
+    // Salt starts with no matched breakpoints during hydration. Do not treat
+    // that unresolved viewport as mobile and briefly enlarge desktop content.
+    // Apply the resolved density before paint so mobile keeps its first-paint size.
+    if (breakpoint !== null) setDensity(density);
+  }, [breakpoint, density, setDensity]);
 
   return null;
 }
