@@ -9,6 +9,16 @@ import { useWindowResize, Size } from './useWindowResize';
 
 export type { TabsMenu } from '@jpmorganchase/mosaic-components';
 
+// Index pages represent their containing folder when selecting a header tab.
+// Keep the original link for navigation and exact-match priority.
+function selectionPath(link: string) {
+  return link.endsWith('/index') ? link.slice(0, -'/index'.length) || '/' : link;
+}
+
+function containsRoute(link: string, route: string) {
+  return route === link || route.startsWith(link.endsWith('/') ? link : `${link}/`);
+}
+
 function resolveSelectedIndex(menu, itemPath) {
   let selectedIndex = -1;
   let longestMatch = 0;
@@ -22,9 +32,10 @@ function resolveSelectedIndex(menu, itemPath) {
         }
         // If current item is contained within part of route (e.g. /case-studies when route is /case-studies/item)
         // and the link will be the longest matching one we've seen so far (longest means closest match)
-        if (itemPath.startsWith(subLink) && subLink.length > longestMatch) {
+        const path = selectionPath(subLink);
+        if (containsRoute(path, itemPath) && path.length > longestMatch) {
           selectedIndex = i;
-          longestMatch = subLink.length;
+          longestMatch = path.length;
         }
       }
     } else {
@@ -34,9 +45,10 @@ function resolveSelectedIndex(menu, itemPath) {
       }
       // If current item is contained within part of route (e.g. /case-studies when route is /case-studies/item)
       // and the link will be the longest matching one we've seen so far (longest means closest match)
-      if (itemPath.startsWith(item.link) && item.link.length > longestMatch) {
+      const path = selectionPath(item.link);
+      if (containsRoute(path, itemPath) && path.length > longestMatch) {
         selectedIndex = i;
-        longestMatch = item.link.length;
+        longestMatch = path.length;
       }
     }
   }
