@@ -1,7 +1,8 @@
 import { createPageTest } from './utils/createPageTest.js';
 import path from 'path';
+import { pathToFileURL } from 'node:url';
 import type { Plugin as PluginType } from '@jpmorganchase/mosaic-types';
-import { buildSidebarTree, type SidebarPage } from './sidebar.js';
+import { buildSidebarTree, type SidebarPage, type SidebarTreeOptions } from './sidebar.js';
 
 import {
   isDataNode,
@@ -29,6 +30,54 @@ interface SidebarPluginConfigData {
 
 export type SidebarPluginPage = SidebarPage;
 
+/** Loaded and invoked inside the plugin worker, once for each publication root. */
+export type SidebarPluginExtension<TPage extends SidebarPluginPage = SidebarPluginPage> =
+  (context: {
+    rootDir: string;
+    /** Includes excluded structural pages, so their metadata can still configure groups. */
+    pages: readonly Readonly<TPage>[];
+  }) =>
+    | Omit<SidebarTreeOptions<TPage>, 'rootDir'>
+    | Promise<Omit<SidebarTreeOptions<TPage>, 'rootDir'>>;
+
+const callbackNames = ['transformPage', 'transformGroup', 'compareNodes'] as const;
+
+async function loadExtension(modulePath: string): Promise<SidebarPluginExtension> {
+  const specifier = path.isAbsolute(modulePath) ? pathToFileURL(modulePath).href : modulePath;
+  const { default: factory } = await import(specifier);
+  if (typeof factory !== 'function')
+    throw new Error(`Sidebar extension '${modulePath}' must default-export a factory function.`);
+  return factory;
+}
+
+function validateExtension(value: unknown): Omit<SidebarTreeOptions, 'rootDir'> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Sidebar extension factory must return a tree-options object.');
+  for (const name of callbackNames) {
+    if (value[name] !== undefined && typeof value[name] !== 'function')
+      throw new Error(`Sidebar extension ${name} must be a function.`);
+  }
+  return value;
+}
+
+function validateReferencePaths(paths: readonly (readonly (string | number)[])[]): void {
+  if (
+    !Array.isArray(paths) ||
+    paths.some(
+      parts =>
+        !Array.isArray(parts) ||
+        parts.length === 0 ||
+        parts.at(-1) !== '$ref' ||
+        parts.some(
+          part =>
+            typeof part !== 'string' &&
+            !(typeof part === 'number' && Number.isInteger(part) && part >= 0)
+        )
+    )
+  )
+    throw new Error('Sidebar additional reference paths must be property paths ending in $ref.');
+}
+
 export interface SidebarPluginOptions {
   /**
    * filename of the sidebar json, linked to each related page via ref
@@ -40,6 +89,10 @@ export interface SidebarPluginOptions {
    * *\/* creates a separate sidebar under each of the root directories
    */
   rootDirGlob: string;
+  /** Absolute path, file URL or package specifier for a worker-loaded extension factory. */
+  extensionModulePath?: string;
+  /** Additional page reference paths, including the final '$ref'; sidebarData is retained. */
+  additionalReferencePaths?: readonly (readonly (string | number)[])[];
 }
 
 /**
@@ -72,8 +125,17 @@ const SidebarPlugin: PluginType<SidebarPluginPage, SidebarPluginOptions, Sidebar
     async $beforeSend(
       mutableFilesystem,
       { config, serialiser, ignorePages, pageExtensions },
-      { filename = 'sidebar.json', rootDirGlob = '*' }
+      {
+        filename = 'sidebar.json',
+        rootDirGlob = '*',
+        extensionModulePath,
+        additionalReferencePaths = []
+      }
     ) {
+      validateReferencePaths(additionalReferencePaths);
+      const extensionFactory = extensionModulePath
+        ? await loadExtension(extensionModulePath)
+        : undefined;
       /**
        * Create a list of pages that should be used to build a sidebar.json
        * @param dirName - root path of sidebar
@@ -111,15 +173,17 @@ const SidebarPlugin: PluginType<SidebarPluginPage, SidebarPluginOptions, Sidebar
        */
       function addSidebarDataToFrontmatter(pages, dirName) {
         pages.forEach(page => {
-          config.setRef(
-            String(page.fullPath),
-            ['sidebarData', '$ref'],
-            path.posix.join(dirName, filename, '#', 'pages')
-          );
+          for (const referencePath of [['sidebarData', '$ref'], ...additionalReferencePaths]) {
+            config.setRef(
+              String(page.fullPath),
+              referencePath.map(String),
+              path.posix.join(dirName, filename, '#', 'pages')
+            );
+          }
         });
       }
 
-      const createNavigationRefs = (rootDir, currPage, prevPage, nextPage) => {
+      const createNavigationRefs = (rootDir, currPage, prevPage, nextPage, groupReference) => {
         if (prevPage) {
           config.setRef(currPage, ['navigation', 'prev', 'title', '$ref'], `${prevPage}#/title`);
           config.setRef(currPage, ['navigation', 'prev', 'route', '$ref'], `${prevPage}#/route`);
@@ -128,7 +192,7 @@ const SidebarPlugin: PluginType<SidebarPluginPage, SidebarPluginOptions, Sidebar
             config.setRef(
               currPage,
               ['navigation', 'prev', 'group', '$ref'],
-              `${parentPath}#/sidebar/groupLabel`
+              groupReference(prevPage)
             );
           }
         }
@@ -140,13 +204,43 @@ const SidebarPlugin: PluginType<SidebarPluginPage, SidebarPluginOptions, Sidebar
             config.setRef(
               currPage,
               ['navigation', 'next', 'group', '$ref'],
-              `${parentPath}#/sidebar/groupLabel`
+              groupReference(nextPage)
             );
           }
         }
       };
 
-      function addNavigationToFrontmatter(pages, rootDir) {
+      function addNavigationToFrontmatter(pages, rootDir, sidebarFilePath, sourcePages) {
+        // An intermediate directory need not have an index page. Refer to its
+        // published tree name instead of creating a dangling index reference.
+        // Extension-transformed labels also belong to that final tree.
+        const groupReferences = new Map<string, string>();
+        const collectGroupReferences = (nodes: SidebarData[], pointer: string, parent?: string) => {
+          nodes.forEach((node, index) => {
+            const nodePointer = `${pointer}/${index}`;
+            if (isGroupNode(node)) {
+              collectGroupReferences(
+                node.childNodes,
+                `${nodePointer}/childNodes`,
+                `${sidebarFilePath}#${nodePointer}/name`
+              );
+            } else if (parent) groupReferences.set(node.fullPath, parent);
+          });
+        };
+        collectGroupReferences(pages[0].childNodes, '/pages');
+        const indexDirectories = new Set(
+          sourcePages
+            .filter(page => /\/index$/.test(page.route ?? page.fullPath.replace(/\.[^/.]+$/, '')))
+            .map(page => path.posix.dirname(page.fullPath))
+        );
+        const groupReference = (pagePath: string) => {
+          const parent = path.posix.dirname(pagePath);
+          const legacy = `${parent}#/sidebar/groupLabel`;
+          // Keep the existing default descriptors for indexed groups.
+          return !extensionFactory && indexDirectories.has(parent)
+            ? legacy
+            : groupReferences.get(pagePath) ?? legacy;
+        };
         const getRelativeDataNode = (
           node: SidebarData,
           position: 'previous' | 'next'
@@ -180,7 +274,13 @@ const SidebarPlugin: PluginType<SidebarPluginPage, SidebarPluginOptions, Sidebar
               prevPage = getRelativeDataNode(pages[pageIndex - 1], 'previous');
             }
             if (isDataNode(page)) {
-              createNavigationRefs(rootDir, page.fullPath, prevPage?.fullPath, nextPage?.fullPath);
+              createNavigationRefs(
+                rootDir,
+                page.fullPath,
+                prevPage?.fullPath,
+                nextPage?.fullPath,
+                groupReference
+              );
             } else {
               if (nextPage) {
                 nextParentPage.push(nextPage);
@@ -204,7 +304,10 @@ const SidebarPlugin: PluginType<SidebarPluginPage, SidebarPluginOptions, Sidebar
         rootUserJourneys.map(async rootDir => {
           const sidebarFilePath = path.posix.join(String(rootDir), filename);
           const pages = await createPageList(rootDir);
-          const sidebar = buildSidebarTree(pages, { rootDir: String(rootDir) });
+          const extension = extensionFactory
+            ? validateExtension(await extensionFactory({ rootDir: String(rootDir), pages }))
+            : {};
+          const sidebar = buildSidebarTree(pages, { ...extension, rootDir: String(rootDir) });
           if (sidebar === undefined) {
             // The root group only exists when a page sits directly
             // in `rootDir`, so say which of the possible causes applies.
@@ -223,7 +326,7 @@ const SidebarPlugin: PluginType<SidebarPluginPage, SidebarPluginOptions, Sidebar
           const sortedRootSidebar = [sidebar];
           if (isGroupNode(sortedRootSidebar[0])) {
             if (sortedRootSidebar[0].childNodes.length > 0) {
-              addNavigationToFrontmatter(sortedRootSidebar, rootDir);
+              addNavigationToFrontmatter(sortedRootSidebar, rootDir, sidebarFilePath, pages);
             }
             await mutableFilesystem.promises.writeFile(
               sidebarFilePath,

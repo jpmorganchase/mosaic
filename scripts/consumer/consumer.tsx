@@ -127,3 +127,25 @@ export const tree = buildSidebarTree(pages, {
   }),
   compareNodes: (a, b) => compareSidebarNodes(a, b) || a.name.localeCompare(b.name)
 });
+
+import type {
+  SidebarPluginExtension,
+  SidebarPluginOptions
+} from '@jpmorganchase/mosaic-plugins/SidebarPlugin';
+type SaltPage = SidebarPage & { data?: { status?: string } };
+export const sidebarExtension: SidebarPluginExtension<SaltPage> = ({ pages }) => ({
+  transformPage: (node, page) => ({
+    ...node,
+    data: { ...node.data, status: page.data?.status },
+    metadata: { count: pages.length }
+  }),
+  compareNodes: compareSidebarNodes
+});
+export const sidebarPluginOptions: SidebarPluginOptions = {
+  filename: 'sidebar.json',
+  rootDirGlob: 'salt',
+  extensionModulePath: '/project/sidebar.mjs',
+  additionalReferencePaths: [['sharedConfig', 'sidebar', '$ref']]
+};
+// @ts-expect-error The extension factory must return callback options, not an array.
+export const invalidSidebarExtension: SidebarPluginExtension = () => [];

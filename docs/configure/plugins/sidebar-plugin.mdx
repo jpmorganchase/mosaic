@@ -21,7 +21,7 @@ To rearrange pages in the sidebar or to apply a different label to a page you ca
 
 Set `sidebar.exclude: true` to hide a page's link without hiding its descendants. An excluded root or intermediate `index.mdx` still supplies the group's label, priority, and sort configuration. Empty groups are omitted, and a root whose pages are all excluded produces an empty sidebar. Previous/next navigation visits only included pages.
 
-For a namespace-wide tree, set `rootDirGlob` to that namespace's directory. Components can consume the generated tree through `useSidebar().menu`; it does not need to be copied into `sharedConfig.sidebar`. Each root still needs a page directly within it to establish its structure.
+For a namespace-wide tree and one artifact, set `rootDirGlob` to that namespace's directory, for example `salt`. `*` creates one artifact per top-level directory; `*/*` creates separate artifacts for their child directories. Components can consume the generated tree through `useSidebar().menu`; it does not need to be copied into `sharedConfig.sidebar`. Each root still needs a page directly within it to establish its structure.
 
 ## Reusing the tree builder
 
@@ -63,20 +63,119 @@ field ordering, then add an alphabetical tie-break. Groups with no index retain
 their nested descendants. An empty non-root group is omitted. If no page sits
 directly within `rootDir`, the builder returns `undefined`.
 
-Call the builder from your own plugin module if you need these callbacks during
-content generation. Plugin configuration is sent to worker threads, so callbacks
-must live in the module rather than in serialized plugin options.
+Use the standard plugin with a module factory below when you want Mosaic to own
+publication and references as well as tree construction. Directly use the builder
+only when your integration needs different persistence.
+
+## Extending the standard plugin
+
+Plugin options cross a worker boundary, so function callbacks cannot be placed in
+configuration. Set `extensionModulePath` to a module whose default export is a
+factory. Mosaic loads it inside the worker and calls it once per selected root:
+
+```ts
+import type { SidebarPluginExtension } from '@jpmorganchase/mosaic-plugins/SidebarPlugin';
+
+const extension: SidebarPluginExtension = ({ rootDir, pages }) => ({
+  transformPage: node => ({ ...node, metadata: { rootDir, pageCount: pages.length } })
+});
+export default extension;
+```
+
+The factory may return a promise. Its `pages` include all selected pages beneath
+that root, including `sidebar.exclude` pages whose metadata can still configure
+groups. The return value contains the same `transformPage`, `transformGroup` and
+`compareNodes` callbacks as `buildSidebarTree`, without `rootDir`. The plugin keeps
+discovery, traversal, sorting, JSON persistence, page references and previous/next
+references. Preserve node identities, links and children when decorating nodes;
+do not mutate the supplied pages.
+
+Use an absolute filesystem path, file URL or installed package export. Resolve a
+local module relative to your configuration with `new URL(..., import.meta.url)`;
+a bare relative specifier otherwise follows Node's resolution from the plugin.
+Missing modules, invalid factory exports or invalid callback maps fail the plugin
+and are reported by the CLI rather than silently generating a default tree.
+
+### Salt-style metadata and publication
+
+This `salt-sidebar.mjs` adapter collects category metadata once, without copying
+Mosaic's traversal or intercepting `writeFile`/`setRef`:
+
+```js
+import path from 'node:path';
+import { compareSidebarNodes } from '@jpmorganchase/mosaic-plugins/sidebar';
+
+export default ({ pages }) => {
+  const groups = new Map();
+  for (const page of pages) {
+    const directory = path.posix.dirname(page.fullPath);
+    const metadata = groups.get(directory) ?? {};
+    if (page.sidebar?.groupPriority != null) metadata.priority = page.sidebar.groupPriority;
+    if (page.data?.groupStatus) metadata.status = page.data.groupStatus;
+    groups.set(directory, metadata);
+  }
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  return {
+    transformPage: (node, page) =>
+      page.data?.status ? { ...node, data: { ...node.data, status: page.data.status } } : node,
+    transformGroup: (node, { fullPath }) => {
+      const metadata = groups.get(fullPath);
+      return {
+        ...node,
+        ...(metadata?.priority != null && { priority: metadata.priority }),
+        data: metadata?.status ? { status: metadata.status } : {}
+      };
+    },
+    compareNodes: (a, b) =>
+      compareSidebarNodes(a, b) || collator.compare(a.name ?? '', b.name ?? '')
+  };
+};
+```
+
+`groupPriority` and `groupStatus` may be authored on any page in a directory; later
+encountered values win, matching Salt's adapter. The comparison preserves priority
+and configured field sorting, with numeric, case-insensitive alphabetical ties.
+A `Release Candidate` status is copied into `data.status` on both pages and groups,
+the field Salt's navigation renderer consumes. Page `data.level` and `data.link`
+remain intact.
+
+Replace the SidebarPlugin entry in your existing configuration, retaining the other
+standard plugins, including SharedConfigPlugin and PagesWithoutFileExtPlugin:
+
+```js
+{
+  modulePath: '@jpmorganchase/mosaic-plugins/SidebarPlugin',
+  priority: 2,
+  options: {
+    rootDirGlob: 'salt',
+    filename: 'sidebar.json',
+    extensionModulePath: new URL('./salt-sidebar.mjs', import.meta.url).href,
+    additionalReferencePaths: [['sharedConfig', 'sidebar', '$ref']]
+  }
+}
+```
+
+The excluded `/salt/index.mdx` establishes the root structure. The standard plugin
+writes one `/salt/sidebar.json` containing `{ pages: [...] }`. Every related page
+keeps its existing `sidebarData.$ref` and gains a `sharedConfig.sidebar.$ref` to the
+same artifact's `pages`. Paths include their final `$ref` segment. `$RefPlugin`
+resolves both references in the normal pipeline, including generated shared-config
+files, so Salt's existing `sharedConfig.sidebar` reader can use this tree while
+`useSidebar().menu` continues to work. The artifact remains in the standard object
+format; the adapter does not need a separate bare-array output.
 
 ## Priority
 
-This plugin runs with a priority of 3.
+Run SidebarPlugin after SharedConfigPlugin and before the automatically added `$RefPlugin`. The Salt-style configuration above uses priority 2 after SharedConfigPlugin at priority 3. Retain the standard alias plugins for extensionless navigation references.
 
 ## Options
 
-| Property    | Description                                                                   |
-| ----------- | ----------------------------------------------------------------------------- |
-| filename    | filename of the sidebar json, linked to each related page via ref             |
-| rootDirGlob | Glob pattern for matching directories which should be the root of the sidebar |
+| Property                 | Description                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| filename                 | filename of the sidebar json, linked to each related page via ref                                       |
+| rootDirGlob              | Glob pattern for matching directories which should be the root of the sidebar                           |
+| extensionModulePath      | Optional worker-loaded module exporting a sidebar extension factory                                     |
+| additionalReferencePaths | Optional additional page reference paths, each ending in `$ref`; legacy `sidebarData` references remain |
 
 ## Adding to Mosaic
 
