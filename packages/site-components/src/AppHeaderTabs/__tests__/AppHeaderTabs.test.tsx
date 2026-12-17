@@ -43,11 +43,22 @@ test('folder-link control remains active for child navigation', async () => {
   );
 });
 
-test('dropdown index links keep their parent selected on child pages', async () => {
-  route.pathname = '/mosaic/getting-started/create-a-site';
+test.each([
+  ['/mosaic/getting-started/index', '/mosaic/getting-started/create-a-site'],
+  ['/mosaic/getting-started/', '/mosaic/getting-started'],
+  ['/mosaic/getting-started/index/', '/mosaic/getting-started/create-a-site']
+])('dropdown link %s remains selected on route %s', async (link, pathname) => {
+  route.pathname = pathname;
   render(
     <AppHeaderTabs
-      menu={[{ type: TabMenuItemType.MENU, title: 'Docs', links: [menu[0]], onSelect: vi.fn() }]}
+      menu={[
+        {
+          type: TabMenuItemType.MENU,
+          title: 'Docs',
+          links: [{ ...menu[0], link }],
+          onSelect: vi.fn()
+        }
+      ]}
     />
   );
   await waitFor(() =>
@@ -58,6 +69,8 @@ test('dropdown index links keep their parent selected on child pages', async () 
 test.each([
   ['/mosaic/getting-started/index', '/mosaic/getting-started/create-a-site', 'Docs'],
   ['/mosaic/getting-started/index', '/mosaic/getting-started', 'Docs'],
+  ['/mosaic/getting-started/', '/mosaic/getting-started', 'Docs'],
+  ['/mosaic/getting-started/index/', '/mosaic/getting-started/create-a-site', 'Docs'],
   ['/mosaic/getting-started', '/mosaic/getting-started-other/page', 'Home'],
   ['/mosaic/getting-started/index', '/mosaic/getting-started-other/page', 'Home'],
   ['/mosaic/getting-started', '/mosaic/getting-started/nested/page', 'Nested'],

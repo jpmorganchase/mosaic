@@ -12,7 +12,8 @@ export type { TabsMenu } from '@jpmorganchase/mosaic-components';
 // Index pages represent their containing folder when selecting a header tab.
 // Keep the original link for navigation and exact-match priority.
 function selectionPath(link: string) {
-  return link.endsWith('/index') ? link.slice(0, -'/index'.length) || '/' : link;
+  const path = link.replace(/\/+$/, '') || '/';
+  return path.endsWith('/index') ? path.slice(0, -'/index'.length) || '/' : path;
 }
 
 function containsRoute(link: string, route: string) {
