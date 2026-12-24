@@ -1,11 +1,15 @@
 import type { Page, Plugin as PluginType } from '@jpmorganchase/mosaic-types';
 import remarkParse from 'remark-parse';
-import remarkMdx from 'remark-mdx';
 import { unified } from 'unified';
 import { visit } from 'unist-util-visit';
 import { toString } from 'mdast-util-to-string';
 import type { Heading as MarkdownHeading, Root } from 'mdast';
-import { createHeadingSlugger, resolveHeading, type PageValues } from './utils/pageOutline.js';
+import {
+  createHeadingSlugger,
+  parseOutline,
+  resolveHeading,
+  type PageValues
+} from './utils/pageOutline.js';
 
 export { resolveHeading };
 
@@ -53,7 +57,6 @@ export const getHeadings = (root: Root) => {
   return headingList;
 };
 
-const processor = unified().use(remarkParse).use(remarkMdx);
 const markdownProcessor = unified().use(remarkParse);
 
 async function buildTableOfContents(
@@ -62,7 +65,7 @@ async function buildTableOfContents(
 ) {
   let root: Root;
   try {
-    root = processor.parse(page.content);
+    root = parseOutline(page.content);
   } catch {
     // Invalid MDX is reported by the renderer. Keep collecting headings
     // rather than making one invalid page stop the source's TOC plugin.

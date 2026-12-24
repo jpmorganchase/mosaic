@@ -2,6 +2,8 @@ import Slugger from 'github-slugger';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkMdx from 'remark-mdx';
+import remarkGfm from 'remark-gfm';
+import { SKIP, visit } from 'unist-util-visit';
 import type { Node } from 'unist';
 
 /**
@@ -14,6 +16,34 @@ import type { Node } from 'unist';
 
 const META_EXPRESSION = /^\s*meta((?:\.[A-Za-z_$][\w$]*)+)\s*$/;
 const headingParser = unified().use(remarkParse).use(remarkMdx);
+
+const pageParser = unified().use(remarkParse).use(remarkMdx).use(remarkGfm);
+
+/** Match the visible footnote numbers that rehype-slug sees in headings. */
+export function parseOutline(content: string) {
+  const root = pageParser.parse(content);
+  if (!content.includes('[^')) return root;
+
+  // Numbers follow first use anywhere in the body, not definition order.
+  // References inside definitions are rendered later, in the footnote list.
+  const numbers = new Map<string, number>();
+  visit(root, node => {
+    if (node.type === 'footnoteDefinition') return SKIP;
+    if (node.type === 'footnoteReference' && !numbers.has(node.identifier)) {
+      numbers.set(node.identifier, numbers.size + 1);
+    }
+    return undefined;
+  });
+  visit(root, 'heading', heading => {
+    visit(heading, 'footnoteReference', (reference, index, parent) => {
+      const number = numbers.get(reference.identifier);
+      if (number !== undefined && parent && index !== undefined) {
+        parent.children[index] = { type: 'text', value: String(number) };
+      }
+    });
+  });
+  return root;
+}
 
 type HeadingNode = Node & { value?: string; children?: HeadingNode[] };
 

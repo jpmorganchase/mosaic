@@ -122,6 +122,31 @@ describe('GIVEN buildSearchRecords', () => {
     ).toEqual(anchors);
   });
 
+  test('THEN footnote numbers in headings match the rendered ids and their suffixes', async () => {
+    const content = [
+      '## Setup[^source]',
+      '## Setup1',
+      'More details[^other].',
+      '## **Again[^other]** and [^source]',
+      '[^other]: Further reading.',
+      '[^source]: Source.'
+    ].join('\n\n');
+    const input = { ...page, fullPath: '/docs/button/index.mdx', content };
+    const compiled = await serializeMdxForClient(content, { highlight: false });
+    if (!('compiledSource' in compiled)) throw new Error('compile failed');
+    const headingIds = ['setup1', 'setup1-1', 'again2-and-1'];
+    for (const id of headingIds) expect(compiled.compiledSource).toContain('id: "' + id + '"');
+
+    const run = TableOfContentsPlugin.$afterSource!;
+    await run([input], { config: { setData: vi.fn() } } as unknown as Parameters<typeof run>[1], {
+      minRank: 2,
+      maxRank: 3
+    });
+    const toc = (input as { tableOfContents?: { id: string }[] }).tableOfContents!;
+    expect(toc.map(item => item.id)).toEqual(headingIds);
+    expect(buildSearchRecords(input)!.flatMap(record => record.anchor ?? [])).toEqual(headingIds);
+  });
+
   test('THEN literal syntax, expressions and duplicate headings agree with the rendered ids', async () => {
     const mixedPage = {
       ...page,

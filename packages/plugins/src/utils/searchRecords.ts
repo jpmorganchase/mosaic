@@ -1,6 +1,5 @@
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
-import remarkMdx from 'remark-mdx';
 import { toString } from 'mdast-util-to-string';
 import { SKIP, visit } from 'unist-util-visit';
 import type { Node, Parent } from 'unist';
@@ -10,6 +9,7 @@ import {
   asText,
   createHeadingSlugger,
   lookup,
+  parseOutline,
   resolveHeading,
   type PageValues
 } from './pageOutline.js';
@@ -40,7 +40,6 @@ const META_EXPRESSION = /^\s*meta((?:\.[A-Za-z_$][\w$]*)+)\s*$/;
 type Literal = Node & { value: string };
 type Heading = Parent & { depth: number };
 
-const processor = unified().use(remarkParse).use(remarkMdx);
 // Frontmatter text is markdown, not MDX: `{` is just a character.
 const markdownProcessor = unified().use(remarkParse);
 
@@ -91,7 +90,7 @@ export function buildSearchRecords(
   const content = typeof page.content === 'string' ? page.content.replaceAll('\r', '') : '';
   let tree: Node;
   try {
-    tree = processor.parse(content);
+    tree = parseOutline(content);
   } catch {
     return undefined;
   }
@@ -105,7 +104,7 @@ export function buildSearchRecords(
     headings: [] as string[],
     parts: [] as string[]
   };
-  const sections: typeof intro[] = [intro];
+  const sections: (typeof intro)[] = [intro];
   let current = intro;
   const path: { depth: number; text: string }[] = [];
 
