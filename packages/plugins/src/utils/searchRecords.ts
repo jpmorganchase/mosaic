@@ -104,7 +104,7 @@ export function buildSearchRecords(
     headings: [] as string[],
     parts: [] as string[]
   };
-  const sections: (typeof intro)[] = [intro];
+  const sections: typeof intro[] = [intro];
   let current = intro;
   const path: { depth: number; text: string }[] = [];
 
