@@ -1,3 +1,5 @@
+import { remark } from 'remark';
+import remarkMdx from 'remark-mdx';
 import { describe, test, expect } from 'vitest';
 import FragmentPlugin from '../FragmentPlugin.js';
 import { Page } from '@jpmorganchase/mosaic-types';
@@ -93,5 +95,71 @@ describe('GIVEN a page that cannot be parsed', () => {
     });
     expect(mixedPages[3].content).toContain('Fragment content.');
     expect(mixedPages[1].content).toBe('<Unclosed');
+  });
+});
+
+describe('GIVEN fragments with metadata expressions', () => {
+  const expand = async (input: Page[]) => {
+    const run = FragmentPlugin.$afterSource!;
+    await run(
+      input,
+      { pageExtensions: ['.mdx'], ignorePages: [] } as unknown as Parameters<typeof run>[1],
+      {}
+    );
+  };
+
+  test.each([true, false])(
+    'THEN each embed uses its own metadata (host first: %s)',
+    async first => {
+      const host = {
+        fullPath: '/host.mdx',
+        title: 'Host',
+        content: '# {meta.title}\n\n:fragment{src="./one.mdx"}\n\n:fragment{src="./two.mdx"}'
+      };
+      const one = {
+        fullPath: '/one.mdx',
+        title: 'Content Fragment',
+        data: { title: 'Nested' },
+        content: '#### {meta.title}\n\n{meta.data.title}\n'
+      };
+      const two = { fullPath: '/two.mdx', title: 'Other', content: 'Hello { meta.title }' };
+      await expand(first ? [host, one, two] : [one, two, host]);
+
+      expect(host.content).toContain('# {meta.title}\n');
+      expect(host.content).toContain('#### Content Fragment\n\nNested');
+      expect(host.content).toContain('Hello Other');
+      expect(one.content).toBe('#### {meta.title}\n\n{meta.data.title}\n');
+    }
+  );
+
+  test('THEN missing fields render empty and literals and other expressions stay intact', async () => {
+    const host = { fullPath: '/host.mdx', title: 'Host', content: ':fragment{src="./one.mdx"}' };
+    const one = {
+      fullPath: '/one.mdx',
+      content:
+        'A{meta.title}B `{meta.title}` {meta.title || "fallback"}\n\n~~~mdx\n{meta.title}\n~~~\n\n\\{meta.title\\}'
+    };
+    await expand([host, one]);
+    expect(host.content).toContain('AB `{meta.title}` {meta.title || "fallback"}');
+    expect(host.content).toContain('\n{meta.title}\n');
+    expect(host.content).toContain('\\{meta.title\\}');
+  });
+
+  test('THEN a standalone value cannot become an MDX export', async () => {
+    const host = { fullPath: '/host.mdx', content: ':fragment{src="./one.mdx"}' };
+    const title = 'export default Example';
+    await expand([host, { fullPath: '/one.mdx', title, content: '{meta.title}' }]);
+    expect(remark().use(remarkMdx).parse(host.content).children).toMatchObject([
+      { type: 'paragraph', children: [{ type: 'text', value: title }] }
+    ]);
+  });
+
+  test('THEN punctuation in metadata parses as literal text', async () => {
+    const host = { fullPath: '/host.mdx', content: ':fragment{src="./one.mdx"}' };
+    const title = 'A & B **bold** _italic_ <Tag /> {meta.title} [link](url)';
+    await expand([host, { fullPath: '/one.mdx', title, content: '#### {meta.title}' }]);
+    expect(remark().use(remarkMdx).parse(host.content).children).toMatchObject([
+      { type: 'heading', children: [{ type: 'text', value: title }] }
+    ]);
   });
 });
